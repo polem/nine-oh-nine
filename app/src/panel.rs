@@ -42,12 +42,7 @@ const NOTE: u32 = 0xeceae4;
 const BRACKET: u32 = 0xaab0bc;
 
 const LABEL_FONT: &str = "Helvetica Neue";
-// The panel lettering font is not redistributable; without it the logo falls back to the system font.
-const LOGO_FONT: &str = "TR-909";
-
-pub fn logo_font_path() -> std::path::PathBuf {
-    std::path::Path::new(&std::env::var_os("HOME").unwrap_or_default()).join(".tr909/fonts/TR-909.ttf")
-}
+const LOGO_FONT: &str = "Panel Display";
 const SEGMENT_FONT: &str = "DSEG7 Classic";
 
 const CONTENT_WIDTH: f32 = 1210.0;
@@ -678,8 +673,8 @@ impl Render for Panel {
                     .flex()
                     .items_end()
                     .justify_between()
-                    .child(div().font_family(LOGO_FONT).text_size(px(78.)).line_height(px(64.)).text_color(rgb(LOGO)).child("TR-909"))
-                    .child(div().font_family(LOGO_FONT).text_size(px(33.)).line_height(px(33.)).text_color(rgb(LOGO)).child("RHYTHM COMPOSER")),
+                    .child(div().font_family(LOGO_FONT).text_size(px(60.)).line_height(px(64.)).text_color(rgb(LOGO)).child("TR-909"))
+                    .child(div().font_family(LOGO_FONT).text_size(px(27.)).line_height(px(27.)).text_color(rgb(LOGO)).child("RHYTHM COMPOSER")),
             )
             .child(self.knob_strip(cx))
             .child(self.controls_row(cx))

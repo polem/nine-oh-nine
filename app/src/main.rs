@@ -29,11 +29,12 @@ fn main() {
     control::listen(shared.clone());
     application().run(move |cx: &mut App| {
         keep_memory(shared.clone(), path, cx);
-        let mut fonts = vec![Cow::Borrowed(include_bytes!("../assets/fonts/DSEG7Classic-Bold.ttf").as_slice())];
-        if let Ok(logo) = std::fs::read(panel::logo_font_path()) {
-            fonts.push(Cow::Owned(logo));
-        }
-        cx.text_system().add_fonts(fonts).expect("load panel fonts");
+        cx.text_system()
+            .add_fonts(vec![
+                Cow::Borrowed(include_bytes!("../assets/fonts/PanelDisplay-Bold.ttf").as_slice()),
+                Cow::Borrowed(include_bytes!("../assets/fonts/DSEG7Classic-Bold.ttf").as_slice()),
+            ])
+            .expect("load panel fonts");
         let bounds = Bounds::centered(None, size(px(1440.), px(850.)), cx);
         let window = cx.open_window(
             WindowOptions { window_bounds: Some(WindowBounds::Windowed(bounds)), ..Default::default() },
