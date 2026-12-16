@@ -58,7 +58,8 @@ const R262: f64 = 100e3;
 const R275: f64 = 10e3;
 const R261: f64 = 47e3;
 const R263: f64 = 10e3;
-const C69: f64 = 0.01e-6;
+/// Printed 0.01µ; +3 % (a tolerance offset) puts the VCOs inside their 3:2 lock band, as real units measure.
+const C69: f64 = 0.0103e-6;
 const C71: f64 = 0.0068e-6;
 const R258: f64 = 1e6;
 const R267: f64 = 1e6;
@@ -618,36 +619,36 @@ mod tests {
         assert_close(hit[(10e-3 * SR) as usize].0, 2.439, 0.01);
     }
 
-    /// ngspice: 185.6 Hz and 268.6 Hz averaged over 100-300 ms (the floating trigger line couples the
-    /// VCOs, so single periods alternate). The ngspice comparators slew at 1 V/us, the model's
+    /// ngspice: 180.6 Hz and 270.6 Hz averaged over 100-300 ms (the floating trigger line couples the
+    /// VCOs and locks them at 3:2). The ngspice comparators slew at 1 V/us, the model's
     /// switch at once: 1-2.5% sharp.
     #[test]
     fn vcos_settle_to_the_reference_pitches() {
         let hit = noise_free_hit();
 
-        assert_close(frequency(&hit, 0, 100.0, 300.0), 185.6, 0.03);
-        assert_close(frequency(&hit, 1, 100.0, 300.0), 268.6, 0.03);
+        assert_close(frequency(&hit, 0, 100.0, 300.0), 180.6, 0.03);
+        assert_close(frequency(&hit, 1, 100.0, 300.0), 270.6, 0.03);
     }
 
-    /// ngspice: VCO-2 / VCO-1 = 1.447, short of the 3:2 lock real units show (C69 +2 % reaches it).
-    /// 2%: each model VCO runs 1-2% sharp, not by the same amount.
+    /// ngspice: VCO-2 / VCO-1 = 1.499, the 3:2 lock real units show (C69 +3 % sits inside its band).
+    /// 0.5%: a model that falls out of the lock drifts to 1.46 or 1.53.
     #[test]
     fn vco_ratio_matches_the_reference() {
         let hit = noise_free_hit();
 
         let ratio = frequency(&hit, 1, 100.0, 300.0) / frequency(&hit, 0, 100.0, 300.0);
 
-        assert_close(ratio, 1.447, 0.02);
+        assert_close(ratio, 1.499, 0.005);
     }
 
-    /// ngspice: 236.5 Hz and 350.3 Hz over the first 20 ms, the rail kick's pitch bend. Single cycles
+    /// ngspice: 229.5 Hz and 366.1 Hz over the first 20 ms, the rail kick's pitch bend. Single cycles
     /// here are 3-4 ms long, so the model's earlier release (no transistor storage time) shows: 5%.
     #[test]
     fn pitch_is_bent_up_after_the_hit_like_the_reference() {
         let hit = noise_free_hit();
 
-        assert_close(frequency(&hit, 0, 2.0, 20.0), 236.5, 0.05);
-        assert_close(frequency(&hit, 1, 2.0, 20.0), 350.3, 0.05);
+        assert_close(frequency(&hit, 0, 2.0, 20.0), 229.5, 0.05);
+        assert_close(frequency(&hit, 1, 2.0, 20.0), 366.1, 0.05);
     }
 
 }

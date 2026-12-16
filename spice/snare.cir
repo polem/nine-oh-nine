@@ -1,6 +1,6 @@
 * TR-909 snare drum, voicing board VG 73133090, PCB 2291084903 (late board; service notes Jun 15 1984,
-* p.11, grid O-R/2-11; text p.6). Every part is read from the 400 dpi scan except R258's value
-* and the transistor models; see ../docs/snare-reading.md.
+* p.11, grid O-R/2-11; text p.6). Every part is read from the 400 dpi scan except R258's value,
+* C69's +3 % tolerance offset and the transistor models; see ../docs/snare-reading.md.
 
 .param tune=0.5     ; VR6 10k(B) position 0..1
 .param level=0.5    ; VR8 50k(B) LEVEL position 0..1
@@ -110,7 +110,8 @@ X37a p37a n37a sq1 vp vn opamp
 R259 sq1 i1 100k
 Xi1  i1 o1 vdd vss inv4069
 R261 o1 n37b 47k
-C69  n37b vco1 0.01u
+* C69 is printed 0.01u; +3 % puts the VCOs inside their 3:2 lock band, as real units measure
+C69  n37b vco1 0.0103u
 X37b 0 n37b vco1 vp vn opamp
 R258 tb b44 1Meg
 Q44  c44 b44 n37b Q2SC2603
