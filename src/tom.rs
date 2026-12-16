@@ -23,6 +23,10 @@ const VCE_SAT: f64 = 0.03;
 const PNP_BF: f64 = 250.0;
 
 const TRIG_SECONDS: f64 = 2e-3;
+// Newton converges quadratically: once a step falls below this, what is left is far below it.
+const NEWTON_TOLERANCE: f64 = 1e-5;
+// Below this base drive a VCA conducts under 1e-10 A, microvolts at the output: treat it as off.
+const VCA_CUTOFF: f64 = 0.25;
 
 // Accent buffer IC18b: R118 to -15 V
 const R118: f64 = 220e3;
@@ -152,7 +156,7 @@ struct Tom {
     env4: [f64; 2],
     /// VCO1, VCO2, VCO3
     vco: [Vco; 3],
-    shaper: [f64; 3],
+    shaper: [Shaper; 3],
     vca: [Vca; 3],
     boost: f64,
     env1: f64,
@@ -172,8 +176,8 @@ impl Tom {
             trig_left: 0,
             accent: 0.0,
             env4: [0.0; 2],
-            vco: [Vco::default(); 3],
-            shaper: [0.0; 3],
+            vco: parts.vco.map(Vco::new),
+            shaper: [Shaper::new(R104), Shaper::new(parts.vco2_series), Shaper::new(R104)],
             vca: Default::default(),
             boost: 0.0,
             env1: 0.0,
@@ -220,9 +224,9 @@ impl Tom {
     fn envelope_loads(&self) -> [f64; 3] {
         let [vca1, _, vca3] = &self.vca;
         [
-            (self.env1 - vca1.base) / R107,
-            (self.env3 - vca3.base) / R110,
-            self.hold / (VR11 * self.decay + R111) + (self.hold - self.env2) / R100,
+            (self.env1 - vca1.base) * (1.0 / R107),
+            (self.env3 - vca3.base) * (1.0 / R110),
+            self.hold / (VR11 * self.decay + R111) + (self.hold - self.env2) * (1.0 / R100),
         ]
     }
 
@@ -245,37 +249,37 @@ impl Tom {
         // Q15 pulls the reset line to +15 V during TRIG.
         let reset_line = triggered.then_some(RAIL - VCE_SAT);
 
-        let vdd = RAIL * (R112 + VR10 * self.tune) / (R113 + VR10 + R112);
-        let vss = -R64 * (vdd / R66 + self.env4[0] / R60 + self.env4[1] / R61);
-        self.env4[0] = charge(self.env4[0], reset_line, C16, self.env4[0] / R60, h);
-        self.env4[1] = charge(self.env4[1], reset_line, C17, self.env4[1] / R61, h);
+        let vdd = (R112 + VR10 * self.tune) * (RAIL / (R113 + VR10 + R112));
+        let vss = -(vdd * (R64 / R66) + self.env4[0] * (R64 / R60) + self.env4[1] * (R64 / R61));
+        self.env4[0] = charge(self.env4[0], reset_line, C16, self.env4[0] * (1.0 / R60), h);
+        self.env4[1] = charge(self.env4[1], reset_line, C17, self.env4[1] * (1.0 / R61), h);
 
         let threshold = OPAMP_SAT * R67 / (R67 + R69);
-        for (vco, c) in self.vco.iter_mut().zip(p.vco) {
-            vco.advance(triggered, vdd, vss, threshold, R73 * c, h);
+        for vco in &mut self.vco {
+            vco.advance(triggered, vdd, vss, threshold, h);
         }
 
         // Q18's base conducts into whichever junction is lower: the shaper node, or VCO1 on its negative swing.
-        let q18_drive = (self.boost - VBE - self.shaper[0].min(self.vco[0].triangle)).max(0.0) / R101;
+        let q18_drive = (self.boost - VBE - self.shaper[0].v.min(self.vco[0].triangle)).max(0.0) * (1.0 / R101);
         self.boost = charge(self.boost, reset_line, p.boost, q18_drive, h);
-        self.shaper[0] = solve_shaper(self.vco[0].triangle, self.shaper[0], q18_drive, R104);
-        self.shaper[1] = solve_shaper(self.vco[1].triangle, self.shaper[1], 0.0, p.vco2_series);
-        self.shaper[2] = solve_shaper(self.vco[2].triangle, self.shaper[2], 0.0, R104);
+        self.shaper[0].solve(self.vco[0].triangle, q18_drive);
+        self.shaper[1].solve(self.vco[1].triangle, 0.0);
+        self.shaper[2].solve(self.vco[2].triangle, 0.0);
 
         let [env1, env3, hold] = self.charge_envelopes(accent_line);
         let [vca1, vca2, vca3] = &mut self.vca;
-        let i108 = (self.env2 - vca1.base) / R108;
-        let i109 = (self.env2 - vca2.base) / R109;
-        self.env2 += h * ((self.hold - self.env2) / R100 - i108 - i109) / p.env2;
+        let i108 = (self.env2 - vca1.base) * (1.0 / R108);
+        let i109 = (self.env2 - vca2.base) * (1.0 / R109);
+        self.env2 += h * ((self.hold - self.env2) * (1.0 / R100) - i108 - i109) / p.env2;
         (self.env1, self.env3, self.hold) = (env1, env3, hold);
 
         let node1 = parallel(R99, R104);
         let node2 = parallel(R99, p.vco2_series);
-        let c1 = self.shaper[0] * R99 / (R104 + R99);
-        let c2 = self.shaper[1] * R99 / (p.vco2_series + R99);
+        let c1 = self.shaper[0].v * (R99 / (R104 + R99));
+        let c2 = self.shaper[1].v * R99 / (p.vco2_series + R99);
         let noisy = parallel(node1, R114);
-        let c3 = (self.shaper[2] / R104 + tom_noise / R114) * noisy;
-        let q19_base = (self.env1 / R107 + self.env2 / R108) * parallel(R107, R108);
+        let c3 = self.shaper[2].v * (noisy / R104) + tom_noise * (noisy / R114);
+        let q19_base = self.env1 * (R108 / (R107 + R108)) + self.env2 * (R107 / (R107 + R108));
         vca1.solve(q19_base, parallel(R107, R108), c1, node1);
         vca2.solve(self.env2, R109, c2, node2);
         vca3.solve(self.env3, R110, c3, noisy);
@@ -289,24 +293,29 @@ impl Tom {
 /// Schmitt comparator, 4069UB inverter pair swinging between VDD and VSS, and R73 integrator.
 /// The triangle rises at |VSS| / R73 C and falls at VDD / R73 C, so the pitch bend on VSS
 /// only stretches the rising half.
-#[derive(Clone, Copy, Default)]
 struct Vco {
     triangle: f64,
     rising: bool,
+    /// 1 / R73 C
+    rate: f64,
 }
 
 impl Vco {
-    fn advance(&mut self, reset: bool, vdd: f64, vss: f64, threshold: f64, rc: f64, h: f64) {
+    fn new(c: f64) -> Self {
+        Self { triangle: 0.0, rising: false, rate: 1.0 / (R73 * c) }
+    }
+
+    fn advance(&mut self, reset: bool, vdd: f64, vss: f64, threshold: f64, h: f64) {
         if reset {
             // Comparator held low through D13/R62, inverters at VDD, Q13 puts R71 across the capacitor.
             // Q13's collector faces R71, so a negative triangle drives it in reverse, limited to Br Ib.
             let ib = (RAIL - VCE_SAT - VBE) / R72;
             let q13 = (self.triangle / R71).clamp(-BJT_BR * ib, BJT_BF * ib);
-            self.triangle -= h * (vdd / R73 + q13) * R73 / rc;
+            self.triangle -= h * (vdd + q13 * R73) * self.rate;
             self.rising = false;
             return;
         }
-        let (up, down) = (-vss / rc, vdd / rc);
+        let (up, down) = (-vss * self.rate, vdd * self.rate);
         // The inverters flip once the comparator has slewed half its swing.
         let delay = OPAMP_SAT / OPAMP_SLEW;
         if self.rising {
@@ -401,9 +410,9 @@ fn charge(v: f64, line: Option<f64>, c: f64, load: f64, h: f64) -> f64 {
     let Some(line) = line else { return free };
     let mut x = free.max(line - 0.6);
     for _ in 0..50 {
-        let diode = DIODE_IS * (((line - x) / DIODE_NVT).exp() - 1.0);
-        let f = c * (x - free) / h - diode;
-        let slope = c / h + DIODE_IS * ((line - x) / DIODE_NVT).exp() / DIODE_NVT;
+        let e = ((line - x) / DIODE_NVT).exp();
+        let f = c * (x - free) / h - DIODE_IS * (e - 1.0);
+        let slope = c / h + DIODE_IS * e / DIODE_NVT;
         let step = (f / slope).clamp(-0.1, 0.1);
         x -= step;
         if step.abs() < 1e-9 {
@@ -415,24 +424,79 @@ fn charge(v: f64, line: Option<f64>, c: f64, load: f64, h: f64) -> f64 {
 
 /// R103 into the antiparallel diode pair, loaded by `series` + R99. For VCO1, Q18 bridges R103 with R102
 /// while C24 keeps its base driven: forward up to Bf Ib, reverse up to Br Ib.
-fn solve_shaper(triangle: f64, guess: f64, q18_base_current: f64, series: f64) -> f64 {
-    let load = series + R99;
-    let mut v = guess;
-    for _ in 0..30 {
-        let x = v / DIODE_NVT;
-        let bridge = (triangle - v) / R102;
-        let limit = (-BJT_BR * q18_base_current, BJT_BF * q18_base_current);
-        let q18 = bridge.clamp(limit.0, limit.1);
-        let q18_slope = if bridge > limit.0 && bridge < limit.1 { 1.0 / R102 } else { 0.0 };
-        let f = (triangle - v) / R103 + q18 - 2.0 * DIODE_IS * x.sinh() - v / load;
-        let slope = 1.0 / R103 + q18_slope + 2.0 * DIODE_IS * x.cosh() / DIODE_NVT + 1.0 / load;
-        let step = (f / slope).clamp(-0.1, 0.1);
-        v += step;
-        if step.abs() < 1e-10 {
-            break;
+struct Shaper {
+    series: f64,
+    v: f64,
+    triangle: f64,
+    /// dv / dtriangle at the last Newton solution: predicts the next one.
+    gain: f64,
+    /// With Q18 off, v depends on the triangle alone: (v, dv / dtriangle) every CURVE_STEP volts
+    /// across +-CURVE_SPAN, for cubic Hermite interpolation.
+    curve: Box<[(f64, f64)]>,
+}
+
+// The VCO triangles stay within +-7.3 V; Newton covers anything beyond.
+const CURVE_SPAN: f64 = 8.0;
+const CURVE_STEP: f64 = 1.0 / 32.0;
+
+impl Shaper {
+    fn new(series: f64) -> Self {
+        let mut shaper = Self { series, v: 0.0, triangle: 0.0, gain: 0.0, curve: Box::new([]) };
+        let points = (2.0 * CURVE_SPAN / CURVE_STEP) as usize + 1;
+        let curve = (0..points)
+            .map(|i| {
+                let triangle = -CURVE_SPAN + i as f64 * CURVE_STEP;
+                // Twice: the second pass refines v and takes the slope at the converged point.
+                shaper.newton(triangle, 0.0);
+                shaper.newton(triangle, 0.0);
+                (shaper.v, shaper.gain)
+            })
+            .collect();
+        Self { series, v: 0.0, triangle: 0.0, gain: 0.0, curve }
+    }
+
+    fn solve(&mut self, triangle: f64, q18_base_current: f64) {
+        match self.interpolate(triangle) {
+            Some(v) if q18_base_current == 0.0 => (self.v, self.triangle) = (v, triangle),
+            _ => self.newton(triangle, q18_base_current),
         }
     }
-    v
+
+    fn interpolate(&self, triangle: f64) -> Option<f64> {
+        let x = (triangle + CURVE_SPAN) * (1.0 / CURVE_STEP);
+        if x < 0.0 {
+            return None;
+        }
+        let i = x as usize;
+        let (&(v0, d0), &(v1, d1)) = (self.curve.get(i)?, self.curve.get(i + 1)?);
+        let u = x - i as f64;
+        let w = 1.0 - u;
+        Some(w * w * ((1.0 + 2.0 * u) * v0 + u * CURVE_STEP * d0) + u * u * ((3.0 - 2.0 * u) * v1 - w * CURVE_STEP * d1))
+    }
+
+    fn newton(&mut self, triangle: f64, q18_base_current: f64) {
+        let g_load = 1.0 / (self.series + R99);
+        let limit = (-BJT_BR * q18_base_current, BJT_BF * q18_base_current);
+        // Clamped like a Newton step.
+        let mut v = self.v + (self.gain * (triangle - self.triangle)).clamp(-0.1, 0.1);
+        for _ in 0..30 {
+            let e = (v * (1.0 / DIODE_NVT)).exp();
+            let inv_e = 1.0 / e;
+            let bridge = (triangle - v) * (1.0 / R102);
+            let q18 = bridge.clamp(limit.0, limit.1);
+            let q18_slope = if bridge > limit.0 && bridge < limit.1 { 1.0 / R102 } else { 0.0 };
+            let f = (triangle - v) * (1.0 / R103) + q18 - DIODE_IS * (e - inv_e) - v * g_load;
+            let slope = 1.0 / R103 + q18_slope + DIODE_IS / DIODE_NVT * (e + inv_e) + g_load;
+            let inv_slope = 1.0 / slope;
+            let step = (f * inv_slope).clamp(-0.1, 0.1);
+            v += step;
+            self.gain = (1.0 / R103 + q18_slope) * inv_slope;
+            if step.abs() < NEWTON_TOLERANCE {
+                break;
+            }
+        }
+        (self.v, self.triangle) = (v, triangle);
+    }
 }
 
 /// Saturated transistor (Q19, Q20, Q21, Q33) used as a voltage-controlled resistor: collector on a 47 ohm
@@ -442,36 +506,52 @@ struct Vca {
     base: f64,
     collector: f64,
     emitter_current: f64,
+    /// Inputs and inverse Jacobian of the last solve: predict the next solution.
+    inputs: (f64, f64),
+    inverse: [[f64; 2]; 2],
 }
 
 impl Vca {
     /// Solves base and collector together: once saturated, the transistor's conductance outgrows the
     /// node's, and a collector voltage lagged by one sample would oscillate.
+    // Inlined so that the constant resistances' reciprocals fold.
+    #[inline(always)]
     fn solve(&mut self, envelope: f64, base_resistor: f64, node: f64, node_resistance: f64) {
-        let (mut vb, mut vc) = (self.base.min(1.0), self.collector);
-        let (mut forward, mut reverse) = (0.0, 0.0);
+        if envelope < VCA_CUTOFF {
+            (self.base, self.collector, self.emitter_current) = (envelope, node, 0.0);
+            self.inverse = [[0.0; 2]; 2];
+            return;
+        }
+        let (gb, gn) = (1.0 / base_resistor, 1.0 / node_resistance);
+        let (de, dn) = ((envelope - self.inputs.0) * gb, (node - self.inputs.1) * gn);
+        let [[i11, i12], [i21, i22]] = self.inverse;
+        let mut vb = self.base.min(1.0) - (i11 * de + i12 * dn).clamp(-0.05, 0.05);
+        let mut vc = self.collector - (i21 * de + i22 * dn).clamp(-0.05, 0.05);
+        let mut emitter = 0.0;
         for _ in 0..30 {
-            forward = BJT_IS * ((vb / VT).exp() - 1.0);
-            reverse = BJT_IS * (((vb - vc) / VT).exp() - 1.0);
-            let (gf, gr) = ((forward + BJT_IS) / VT, (reverse + BJT_IS) / VT);
-            let f1 = (envelope - vb) / base_resistor - forward / BJT_BF - reverse / BJT_BR;
-            let f2 = (node - vc) / node_resistance - forward + reverse * (1.0 + 1.0 / BJT_BR);
-            let j11 = -1.0 / base_resistor - gf / BJT_BF - gr / BJT_BR;
-            let j12 = gr / BJT_BR;
+            let forward = BJT_IS * ((vb * (1.0 / VT)).exp() - 1.0);
+            let reverse = BJT_IS * (((vb - vc) * (1.0 / VT)).exp() - 1.0);
+            let (gf, gr) = ((forward + BJT_IS) * (1.0 / VT), (reverse + BJT_IS) * (1.0 / VT));
+            let f1 = (envelope - vb) * gb - forward * (1.0 / BJT_BF) - reverse * (1.0 / BJT_BR);
+            let f2 = (node - vc) * gn - forward + reverse * (1.0 + 1.0 / BJT_BR);
+            let j11 = -gb - gf * (1.0 / BJT_BF) - gr * (1.0 / BJT_BR);
+            let j12 = gr * (1.0 / BJT_BR);
             let j21 = -gf + gr * (1.0 + 1.0 / BJT_BR);
-            let j22 = -1.0 / node_resistance - gr * (1.0 + 1.0 / BJT_BR);
-            let det = j11 * j22 - j12 * j21;
-            let db = ((f1 * j22 - f2 * j12) / det).clamp(-0.05, 0.05);
-            let dc = ((f2 * j11 - f1 * j21) / det).clamp(-0.05, 0.05);
+            let j22 = -gn - gr * (1.0 + 1.0 / BJT_BR);
+            let inv_det = 1.0 / (j11 * j22 - j12 * j21);
+            self.inverse = [[j22 * inv_det, -j12 * inv_det], [-j21 * inv_det, j11 * inv_det]];
+            let db = ((f1 * j22 - f2 * j12) * inv_det).clamp(-0.05, 0.05);
+            let dc = ((f2 * j11 - f1 * j21) * inv_det).clamp(-0.05, 0.05);
             vb -= db;
             vc -= dc;
-            if db.abs() < 1e-10 && dc.abs() < 1e-10 {
+            // Emitter current at the corrected point, to first order.
+            emitter = forward * (1.0 + 1.0 / BJT_BF) - reverse - (gf * (1.0 + 1.0 / BJT_BF) - gr) * db - gr * dc;
+            if db.abs() < NEWTON_TOLERANCE && dc.abs() < NEWTON_TOLERANCE {
                 break;
             }
         }
-        self.base = vb;
-        self.collector = vc;
-        self.emitter_current = forward * (1.0 + 1.0 / BJT_BF) - reverse;
+        (self.base, self.collector, self.emitter_current) = (vb, vc, emitter);
+        self.inputs = (envelope, node);
     }
 }
 
