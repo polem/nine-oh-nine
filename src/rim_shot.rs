@@ -14,6 +14,9 @@ const BJT_BR: f64 = 6.0;
 const PNP_BF: f64 = 250.0;
 const VBE: f64 = 0.65;
 const VCE_SAT: f64 = 0.05;
+/// Diode Newton step (V) after which the next is below 1e-12 V: convergence is quadratic, with a
+/// curvature of order 1/(2·n·VT).
+const NEWTON_DONE: f64 = 1e-7;
 
 const TRIG_VOLTS: f64 = 5.0;
 /// IC48b: the shared accent DAC times 1 + R406/R397.
@@ -66,6 +69,8 @@ pub struct RimShot {
     trig_left: u32,
     trig: f64,
     c111: f64,
+    /// D89's drop.
+    d89: f64,
     env: f64,
     resonators: [Bank; 3],
     sum: f64,
@@ -85,6 +90,7 @@ impl RimShot {
             trig_left: 0,
             trig: 0.0,
             c111: 0.0,
+            d89: 0.5,
             env: 0.0,
             resonators: RESONATORS.map(|r| Bank::new(&r, h)),
             sum: 0.0,
@@ -99,21 +105,30 @@ impl RimShot {
         let mut excitation = 0.0;
         for _ in 0..FRONT_END_SUBSTEPS {
             let x = self.trig - self.c111;
-            let d89 = diode_series_current(x, R396 + R395);
-            let q64_base_need = (self.accent - self.env) / (R401 * PNP_BF) + VBE / R402;
-            let q63_on = x * R398 / (R399 + R398) > VT * (q64_base_need / BJT_IS).ln();
+            let d89 = diode_series_current(x, R396 + R395, &mut self.d89);
+            let q63_on = self.q63_conducts(x * (R398 / (R399 + R398)));
             let q63_branch = if q63_on {
-                (x - VBE) / R399
+                (x - VBE) * (1.0 / R399)
             } else {
-                x / (R399 + R398)
+                x * (1.0 / (R399 + R398))
             };
-            self.c111 += h * (d89 + q63_branch) / C111;
+            self.c111 += h * (d89 + q63_branch) * (1.0 / C111);
             if q63_on {
-                self.env += h * (self.accent - VCE_SAT - self.env) / (R401 * C119);
+                self.env += h * (self.accent - VCE_SAT - self.env) * (1.0 / (R401 * C119));
             }
-            excitation += d89 * R395 / FRONT_END_SUBSTEPS as f64;
+            excitation += d89 * (R395 / FRONT_END_SUBSTEPS as f64);
         }
         excitation
+    }
+
+    /// Whether Q63, its base at `base` volts (R399/R398 divider), can feed Q64's base.
+    fn q63_conducts(&self, base: f64) -> bool {
+        let q64_base_need = (self.accent - self.env) * (1.0 / (R401 * PNP_BF)) + VBE / R402;
+        // The threshold below is ≥ 0 V whenever the need is ≥ Is: skip its logarithm between hits.
+        if base <= 0.0 && q64_base_need >= BJT_IS {
+            return false;
+        }
+        base > VT * (q64_base_need / BJT_IS).ln()
     }
 }
 
@@ -143,7 +158,10 @@ impl Voice for RimShot {
         let excitation = self.front_end();
         let [f1, f2, f3] = [0, 1, 2].map(|i| self.resonators[i].step(excitation));
 
-        let sources = f1 / R408 + f2 / R415 + f3 / R417 + self.q65.collector / R423;
+        let sources = f1 * (1.0 / R408)
+            + f2 * (1.0 / R415)
+            + f3 * (1.0 / R417)
+            + self.q65.collector * (1.0 / R423);
         self.sum = solve_clipper(
             sources,
             1.0 / R408 + 1.0 / R415 + 1.0 / R417 + 1.0 / R423,
@@ -152,10 +170,10 @@ impl Voice for RimShot {
         self.q65.solve(
             self.env,
             R403,
-            self.sum * R418 / (R423 + R418),
+            self.sum * (R418 / (R423 + R418)),
             parallel(R423, R418),
         );
-        self.env -= self.h * self.q65.base_current / C119;
+        self.env -= self.h * self.q65.base_current * (1.0 / C119);
 
         self.output.step([-self.q65.emitter_current]);
         self.output.state[0].clamp(-OPAMP_SAT, OPAMP_SAT)
@@ -209,34 +227,38 @@ impl Bank {
 fn solve_clipper(sources: f64, conductance: f64, guess: f64) -> f64 {
     let mut v = guess;
     for _ in 0..30 {
-        let x = v / DIODE_NVT;
-        let f = sources - conductance * v - 2.0 * DIODE_IS * x.sinh();
-        let slope = conductance + 2.0 * DIODE_IS * x.cosh() / DIODE_NVT;
+        let e = (v * (1.0 / DIODE_NVT)).exp();
+        let inverse = 1.0 / e;
+        let f = sources - conductance * v - DIODE_IS * (e - inverse);
+        let slope = conductance + DIODE_IS * (e + inverse) * (1.0 / DIODE_NVT);
         let step = (f / slope).clamp(-0.1, 0.1);
         v += step;
-        if step.abs() < 1e-10 {
+        if step.abs() < NEWTON_DONE {
             break;
         }
     }
     v
 }
 
-/// Current through a 1SS133 in series with `resistance`, driven by `volts`.
-pub(crate) fn diode_series_current(volts: f64, resistance: f64) -> f64 {
+/// Current through a 1SS133 in series with `resistance`, driven by `volts`. `drop` is the diode
+/// voltage, kept between calls to warm-start Newton.
+pub(crate) fn diode_series_current(volts: f64, resistance: f64, drop: &mut f64) -> f64 {
     if volts <= 0.0 {
         return 0.0;
     }
-    let mut vd = volts.min(0.5);
+    let conductance = 1.0 / resistance;
+    let mut vd = volts.min(*drop);
     for _ in 0..30 {
-        let id = DIODE_IS * ((vd / DIODE_NVT).exp() - 1.0);
-        let f = id - (volts - vd) / resistance;
-        let step = (f / ((id + DIODE_IS) / DIODE_NVT + 1.0 / resistance)).clamp(-0.05, 0.05);
+        let e = (vd * (1.0 / DIODE_NVT)).exp();
+        let f = DIODE_IS * (e - 1.0) - (volts - vd) * conductance;
+        let step = (f / (DIODE_IS * e * (1.0 / DIODE_NVT) + conductance)).clamp(-0.05, 0.05);
         vd -= step;
-        if step.abs() < 1e-10 {
+        if step.abs() < NEWTON_DONE {
             break;
         }
     }
-    (volts - vd) / resistance
+    *drop = vd;
+    (volts - vd) * conductance
 }
 
 /// IC50a: VR19 || C120 as feedback, fed the current leaving its virtual ground.
@@ -252,48 +274,47 @@ fn output_matrices(level: f64) -> ([[f64; 1]; 1], [[f64; 1]; 1]) {
 pub(crate) struct Vca {
     base: f64,
     pub collector: f64,
+    /// Last change of base and collector, to extrapolate the next Newton start.
+    trend: (f64, f64),
     pub base_current: f64,
     /// Into the virtual ground.
     pub emitter_current: f64,
 }
 
 impl Vca {
+    /// Newton from the previous solution; stops once the next step would be under 1 nV, keeping
+    /// the currents already evaluated at that point.
     pub fn solve(&mut self, envelope: f64, base_resistor: f64, source: f64, source_resistor: f64) {
-        let (mut vb, mut vc) = (self.base.min(1.0), self.collector);
-        let currents = |vb: f64, vc: f64| {
-            let forward = BJT_IS * ((vb / VT).exp() - 1.0);
-            let reverse = BJT_IS * (((vb - vc) / VT).exp() - 1.0);
-            (forward, reverse)
-        };
+        const INV_VT: f64 = 1.0 / VT;
+        const INV_BF: f64 = 1.0 / BJT_BF;
+        const INV_BR: f64 = 1.0 / BJT_BR;
+        let (g_base, g_source) = (1.0 / base_resistor, 1.0 / source_resistor);
+        let (mut vb, mut vc) = ((self.base + self.trend.0).min(1.0), self.collector + self.trend.1);
+        let previous = (self.base, self.collector);
         for _ in 0..40 {
-            let (forward, reverse) = currents(vb, vc);
-            let (gf, gr) = ((forward + BJT_IS) / VT, (reverse + BJT_IS) / VT);
-            let ib = forward / BJT_BF + reverse / BJT_BR;
-            let ic = forward - reverse * (1.0 + 1.0 / BJT_BR);
-            let f1 = (envelope - vb) / base_resistor - ib;
-            let f2 = (source - vc) / source_resistor - ic;
-            let (j11, j12) = (
-                -1.0 / base_resistor - gf / BJT_BF - gr / BJT_BR,
-                gr / BJT_BR,
-            );
-            let (j21, j22) = (
-                -gf + gr * (1.0 + 1.0 / BJT_BR),
-                -1.0 / source_resistor - gr * (1.0 + 1.0 / BJT_BR),
-            );
-            let det = j11 * j22 - j12 * j21;
-            let db = ((f1 * j22 - f2 * j12) / det).clamp(-0.05, 0.05);
-            let dc = ((f2 * j11 - f1 * j21) / det).clamp(-0.05, 0.05);
+            let forward = BJT_IS * ((vb * INV_VT).exp() - 1.0);
+            let reverse = BJT_IS * (((vb - vc) * INV_VT).exp() - 1.0);
+            self.base = vb;
+            self.collector = vc;
+            self.base_current = forward * INV_BF + reverse * INV_BR;
+            self.emitter_current = forward * (1.0 + INV_BF) - reverse;
+
+            let (gf, gr) = ((forward + BJT_IS) * INV_VT, (reverse + BJT_IS) * INV_VT);
+            let ic = forward - reverse * (1.0 + INV_BR);
+            let f1 = (envelope - vb) * g_base - self.base_current;
+            let f2 = (source - vc) * g_source - ic;
+            let (j11, j12) = (-g_base - gf * INV_BF - gr * INV_BR, gr * INV_BR);
+            let (j21, j22) = (-gf + gr * (1.0 + INV_BR), -g_source - gr * (1.0 + INV_BR));
+            let inv_det = 1.0 / (j11 * j22 - j12 * j21);
+            let db = ((f1 * j22 - f2 * j12) * inv_det).clamp(-0.05, 0.05);
+            let dc = ((f2 * j11 - f1 * j21) * inv_det).clamp(-0.05, 0.05);
+            if db.abs() < 1e-9 && dc.abs() < 1e-9 {
+                self.trend = (vb - previous.0, vc - previous.1);
+                return;
+            }
             vb -= db;
             vc -= dc;
-            if db.abs() < 1e-10 && dc.abs() < 1e-10 {
-                break;
-            }
         }
-        let (forward, reverse) = currents(vb, vc);
-        self.base = vb;
-        self.collector = vc;
-        self.base_current = forward / BJT_BF + reverse / BJT_BR;
-        self.emitter_current = forward * (1.0 + 1.0 / BJT_BF) - reverse;
     }
 }
 
