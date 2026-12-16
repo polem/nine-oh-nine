@@ -287,7 +287,7 @@ impl Machine {
 
 /// Voices still modelled with the old accent input (accent buffer volts, 6 V normal, 6–12 V accented)
 /// rather than DAC volts; their circuit rework is in progress. Remove each one as it is ported.
-const LEGACY_ACCENT_VOICES: [usize; 4] = [1, 5, 6, 7];
+const LEGACY_ACCENT_VOICES: [usize; 3] = [5, 6, 7];
 
 fn trigger(voices: &mut [Box<dyn Voice>], track: &Track, dac_volts: f64) {
     let accent = if LEGACY_ACCENT_VOICES.contains(&track.voice) {
