@@ -7,7 +7,7 @@ use tr909::machine::{self, Machine, Shared};
 use tr909::midi::Event;
 use tr909::rom_voice::Roms;
 
-use crate::midi::{Timed, host_micros};
+use crate::midi::{APPLIED, BUFFER_FRAMES, QUEUE, Timed, host_micros};
 
 /// Opens the default output device in its own default configuration; the machine plays on channels 1-2.
 pub fn start(shared: Arc<Shared>, midi: Vec<Consumer<Timed>>) -> Stream {
@@ -41,7 +41,7 @@ fn build<T: SizedSample + FromSample<f32>>(
     let sample_rate = config.sample_rate.0 as f64;
     let mut machine = Machine::new(sample_rate, shared, machine::voices(sample_rate, Roms::load(&rom_dir())));
     let mut mono = vec![0.0f32; 16_384];
-    let mut due: Vec<(usize, usize, Event)> = Vec::with_capacity(1024);
+    let mut due: Vec<(usize, usize, Event)> = Vec::with_capacity(midi.len() * QUEUE);
     device
         .build_output_stream(
             config,
@@ -50,11 +50,15 @@ fn build<T: SizedSample + FromSample<f32>>(
                 if mono.len() < frames {
                     mono.resize(frames, 0.0);
                 }
+                BUFFER_FRAMES.store(frames as u32, std::sync::atomic::Ordering::Relaxed);
                 place_midi(&mut midi, &mut due, frames, sample_rate);
                 let mut from = 0;
                 for (at, _, event) in due.drain(..) {
                     machine.render(&mut mono[from..at]);
                     machine.midi(event);
+                    if let Event::Note { track, .. } = event {
+                        APPLIED[track].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    }
                     from = at;
                 }
                 machine.render(&mut mono[from..frames]);
