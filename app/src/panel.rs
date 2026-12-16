@@ -42,7 +42,12 @@ const NOTE: u32 = 0xeceae4;
 const BRACKET: u32 = 0xaab0bc;
 
 const LABEL_FONT: &str = "Helvetica Neue";
+// The panel lettering font is not redistributable; without it the logo falls back to the system font.
 const LOGO_FONT: &str = "TR-909";
+
+pub fn logo_font_path() -> std::path::PathBuf {
+    std::path::Path::new(&std::env::var_os("HOME").unwrap_or_default()).join(".tr909/fonts/TR-909.ttf")
+}
 const SEGMENT_FONT: &str = "DSEG7 Classic";
 
 const CONTENT_WIDTH: f32 = 1210.0;
