@@ -54,6 +54,21 @@ The ADJUSTMENT was done on `spice/hand_clap.cir`: LEVEL 0.5, accent code 21, NOI
 
 TM sets only the OTA path; the reverb path (Q37) does not see it. Lowering it from 0.275 to 0.232 drops the teeth by 6 dB and so lifts the tail against them (ngspice, code 21, 2–4 kHz, 3 seeds, 10 ms windows against the loudest 2 ms of the teeth): −19.1 / −28.3 / −31.3 / −35.1 / −44.9 dB at 50 / 75 / 100 / 150 / 300 ms before, −19.2 / −23.6 / −25.5 / −29.0 / −38.8 dB after.
 
+## The tail against a recording (no schematic cause found)
+A fit to a recording of a real unit put its 2–4 kHz tail at −6 to −12 dB against the teeth at 100–150 ms and −19 dB at 300 ms, and its spectrum +14 dB at 500 Hz. The recording's common tail, measured on kick clicks, is 11 dB above the model at 75 ms. Checked against the scan:
+- **Which path carries the tail** (ngspice, code 21, each path cut in turn with R234 = 1G or C58 = 1f): past 60 ms the tail is all Q37's. The OTA path falls about 0.6 dB/ms after the fourth tooth: I_ABC drops by e per 0.84 V of ENV1, which recovers through R223/R224/R238 with τ = 0.39µ·485k = 190 ms. It is 50 dB down at 100 ms.
+- **The reverb path's spectrum comes from printed values:** IC26b's band-pass (962 Hz, Q 2.1), then R204 1k with C57 0.47µ, a low-pass near 440 Hz, ahead of R205/R203 (3.3k/47). Its 2–4 kHz content is therefore 15–20 dB below its 500 Hz content. C55, C57, R204, R205 and R203 are all legible, and Lemus reads the same.
+- **The reverb envelope:** D52 charges C59 to IC26a's output (6.5 V at code 21, 3.7 V at code 10). R233·C59 and R234·C61 are 47 ms each, and only Q37's base discharges them. All values are legible and nothing is missing.
+- **Code 21 against code 10:** the higher code charges C59 harder and raises I_ABC. At equal TM, the 2–4 kHz tail rises only 1–1.5 dB against the teeth. The code matters through the TM trim (above).
+- **After the trim** (Rust, code 21, 2–4 kHz): −23.9 / −27.5 / −37.4 dB at 100 / 150 / 300 ms. Adding the recording's 11 dB common excess gives about −13 / −16.5 / −26 dB. That leaves 1–10 dB at 100–150 ms and about 7 dB at 300 ms that no schematic element explains (before the trim, 7–17 dB and 14 dB). The 11 dB was measured only at 75 ms; it is not known at 150–300 ms.
+- **p.9, the second source,** read in pixels. The time scale comes from the teeth (3.5 px/ms); the 10-division baseline would give 4.2 px/ms, and teeth 8.8 ms apart. The broadband envelope against the teeth is about −9 dB at 50 ms, −12 at 63, −16 at 74 and −26 at 90. From 105 ms it is below the trace's width, about −35 dB. Against ngspice at TM 0.232 (−18.8 / −15.8 / −17.7 / −20.8 / −22.4 dB at 50 / 63 / 75 / 90 / 100 ms):
+  - p.9 is about 10 dB louder at 50 ms and 4 dB louder at 63 ms. After the fourth tooth it decays at about 0.33 dB/ms, against the model's 0.6.
+  - From 90 ms on it is about 5 dB below the model.
+  - The strokes between the fourth tooth and 85 ms are 2.3–3.5 ms apart (about 300–430 Hz). That is the reverb path's band, not the OTA's 960 Hz.
+  - So p.9 agrees with the recording that the early tail (40–75 ms) is too weak, and disagrees with it from 100 ms on. The model sits between the two.
+
+The open items are inferred elements, not printed ones: Q37's conduction (the (S) part, BR 6, fitted by Lemus), which sets the reverb path's level and how fast it closes, and the BA662A's gain law against I_ABC. Neither is changed on this evidence.
+
 ## Stubbed
 None. The nearest to a stub is the BA662A's I_ABC pin held at a fixed 1.2 V above −15 V (below).
 
