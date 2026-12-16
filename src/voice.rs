@@ -14,6 +14,8 @@ pub trait Voice: Send {
     /// buffer and gate from that node. `variant` picks between sounds sharing a circuit (closed/open
     /// hi-hat); others ignore it.
     fn trigger(&mut self, variant: usize, accent_volts: f64);
+    /// The voice's accent DAC changed without a hit: another voice sharing its latch was triggered.
+    fn hold_accent(&mut self, _accent_volts: f64) {}
     /// Front-panel knob, position 0..1, in the order of the instrument's knob list.
     fn set_knob(&mut self, knob: usize, position: f64);
     /// Next output sample in volts. `noise` is the shared NOISE net in volts.

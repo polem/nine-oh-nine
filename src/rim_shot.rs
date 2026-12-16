@@ -119,8 +119,12 @@ impl RimShot {
 
 impl Voice for RimShot {
     fn trigger(&mut self, _variant: usize, accent_volts: f64) {
-        self.accent = (ACCENT_GAIN * accent_volts).min(OPAMP_SAT);
+        self.hold_accent(accent_volts);
         self.trig_left = (TRIG_SECONDS / self.h).round() as u32;
+    }
+
+    fn hold_accent(&mut self, accent_volts: f64) {
+        self.accent = (ACCENT_GAIN * accent_volts).min(OPAMP_SAT);
     }
 
     /// Panel order: LEVEL.

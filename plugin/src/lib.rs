@@ -8,8 +8,8 @@ use tr909::{BassDrum, Knobs, NoiseGenerator};
 
 /// The circuit's output swing in volts that maps to digital full scale.
 const VOLTS_AT_FULL_SCALE: f32 = 5.0;
-/// Accent DAC codes at velocity 0 and 1: the machine's normal step and its full accent.
-const ACCENT_CODES: (u8, u8) = (10, 24);
+/// Accent DAC codes at velocity 0 and 1: the machine's weak step and its strong step at full TOTAL ACCENT.
+const ACCENT_CODES: (u8, u8) = (10, 47);
 
 pub struct Tr909Bd {
     params: Arc<BdParams>,

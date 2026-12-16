@@ -538,6 +538,10 @@ impl Voice for Cymbal {
         self.accent = accent_volts;
     }
 
+    fn hold_accent(&mut self, accent_volts: f64) {
+        self.accent = accent_volts;
+    }
+
     /// Panel order: LEVEL (VR24 / VR26 50k(B)), TUNE (VR25 / VR27 10k(B)).
     fn set_knob(&mut self, knob: usize, position: f64) {
         match knob {

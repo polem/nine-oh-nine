@@ -19,10 +19,10 @@ Primary source: the 400 dpi scan of the service notes (synthxl.com copy). Board 
 | Hand clap | tooth onsets within 0.25 ms, RMS within 2 % | R221 modelled in series (drawing shorts it, contradicting p.9); C65 0.39µ instead of the printed 0.47µ (p.9 and measured units); TM set to 0.275 | match: teeth at 0 / 11.25 / 22.0 / 31.75 ms, evenly spaced as drawn |
 | Hi-hat, crash, ride | envelopes within 1–3 % | real ROM samples when dumps sit in `~/.tr909/roms` (hihat.bin = C43, crash.bin = C42, ride.bin = C44), played in address order, data D2–D7 straight binary (checked on the dumps); a stand-in source otherwise; ROM clocks calibrated to the measured 30.54 kHz hi-hat read rate, cymbals by the same ratio | OH and crash decay match; ride decay differs (attributed to the missing ROM) |
 | Noise (shared) | n/a | 31-stage LFSR, taps 13/31, ~300 kHz clock (Electric Druid) | n/a |
-| Accent (all voices) | n/a | the CPU firmware picks the DAC codes: normal step code 10, accented 14..24 by TOTAL ACCENT | fitted: code 19 at centre gives accented/plain ratios 2.5/2.4/2.2/1.7 (BD/SD/LT/CH) vs drawn 2.6/2.2/2.0/1.8 |
+| Accent (all voices) | n/a | DAC codes as the v4.0 firmware writes them ([firmware-reading.md](firmware-reading.md)): BD..HT weak 10→21 and strong 21→47 with TOTAL ACCENT, RS/CP 21→47, CH weak 25→40 and strong 40→55, OH, crash and ride 32→47; RS/CP and CR/RD share a latch. Inferred: the TOTAL ACCENT knob maps linearly onto the A/D | not re-checked: p.9 does not say which accent it drew. The old fit (code 19 against 10) sits between strong without TOTAL ACCENT (21) and weak at centre (14) |
 
 ## What "100 % faithful" needs
 
-- **The 909 firmware** (or measurements) to know the accent codes the CPU writes, instead of fitting them.
+- **The TOTAL ACCENT pot taper and A/D reference**, the last unknown between the knob and the accent codes.
 - **ROM dumps** of C42/C43/C44: supplied by the user for local use (not in the repository).
 - **Measurements of a real unit** to settle component tolerances and the op-amp slew question; the scan gives nominal values only.

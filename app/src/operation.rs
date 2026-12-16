@@ -212,9 +212,9 @@ impl Operator {
             }
             Some(Hold::LastStep) => self.edit_settings(|s| s.last_step = key + 1),
             Some(Hold::ShuffleFlam) => match key {
-                7 => self.hold = None,
                 0..7 => self.edit_settings(|s| s.shuffle = key + 1),
-                _ => self.edit_settings(|s| s.flam = key - 7),
+                7 => self.edit_settings(|s| s.flam = 7),
+                _ => self.edit_settings(|s| s.flam = key - 8),
             },
             Some(Hold::Clear) => {
                 let s = self.selection();
@@ -258,21 +258,23 @@ impl Operator {
         self.shared.hit(lane, accent);
     }
 
-    /// Step write (p.10, 25–26): accentable voices cycle off, normal, accented; others toggle.
-    /// A flam replaces a plain note and the other way round.
+    /// Step write (p.10, 25–26): accentable voices cycle off, weak, strong; a flam toggles, replacing a
+    /// weak or strong note; others toggle.
     fn write_step(&self, step: usize) {
         let s = self.selection();
         let memory = self.shared.memory();
         let note = memory.note(s.bank, s.first, self.instrument, step);
-        let flam = self.flam_write;
-        let next = if !ACCENTABLE.contains(&self.instrument) {
-            Note { on: !note.on, accent: false, flam: false }
-        } else if !note.on || note.flam != flam {
-            Note { on: true, accent: false, flam }
+        let off = Note { on: false, accent: false, flam: false };
+        let next = if self.flam_write {
+            if note.flam { off } else { Note { on: true, accent: false, flam: true } }
+        } else if !ACCENTABLE.contains(&self.instrument) {
+            Note { on: !note.on, ..off }
+        } else if !note.on || note.flam {
+            Note { on: true, ..off }
         } else if !note.accent {
-            Note { on: true, accent: true, flam }
+            Note { on: true, accent: true, flam: false }
         } else {
-            Note { on: false, accent: false, flam: false }
+            off
         };
         memory.set_note(s.bank, s.first, self.instrument, step, next);
     }
@@ -535,7 +537,7 @@ impl Operator {
             return Led::On;
         }
         let state = match self.hold {
-            Some(Hold::ShuffleFlam) => key + 1 == settings.shuffle || key == settings.flam + 7,
+            Some(Hold::ShuffleFlam) => key + 1 == settings.shuffle || key == settings.flam + 8,
             Some(Hold::LastStep) => key + 1 == settings.last_step,
             Some(Hold::InstrumentSelect) => KEY_INSTRUMENT[key] == self.instrument,
             _ if s.mode == Mode::PatternWrite && running => {
@@ -609,6 +611,26 @@ mod tests {
         press(&mut op, &[Key::Main(0)]);
 
         assert_eq!(op.shared.memory().note(0, 0, 1, 0), Note { on: true, accent: false, flam: true });
+    }
+
+    #[test]
+    fn a_second_press_in_flam_write_clears_the_flam() {
+        let mut op = operator();
+        press(&mut op, &[Key::Shift, Key::Pattern(0), Key::InstrumentSelect]);
+        op.press(Key::Main(0), true);
+        press(&mut op, &[Key::Main(1)]);
+        op.shared.set_running(true);
+        press(&mut op, &[Key::Main(3), Key::Main(3)]);
+
+        assert_eq!(op.shared.memory().note(0, 0, 0, 3), Note { on: false, accent: false, flam: false });
+    }
+
+    #[test]
+    fn shuffle_flam_with_key_8_sets_flam_7_like_key_16() {
+        let mut op = operator();
+        press(&mut op, &[Key::Shift, Key::Pattern(0), Key::ShuffleFlam, Key::Main(7)]);
+
+        assert_eq!(op.shared.memory().settings(0, 0).flam, 7);
     }
 
     #[test]

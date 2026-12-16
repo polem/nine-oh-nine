@@ -13,9 +13,9 @@ pub const MEASURES: usize = 896;
 pub const INSTRUMENTS: usize = 11;
 /// Lane of a pattern holding the total accent (Accent A, p.25).
 pub const TOTAL_ACCENT: usize = INSTRUMENTS;
-/// Instruments with their own accent (Accent B, p.25): BD, SD, LT, MT, HT and closed hi-hat.
+/// Instruments with a weak and a strong state (Accent B, p.25): BD, SD, LT, MT, HT and closed hi-hat.
 pub const ACCENTABLE: [usize; 6] = [0, 1, 2, 3, 4, 7];
-/// Instruments that take a flam (p.26): BD, SD, LT, MT, HT.
+/// Instruments with a flam state (p.26): BD, SD, LT, MT, HT.
 pub const FLAMMABLE: usize = 5;
 
 /// Steps per beat (p.24); the SCALE button cycles in this order.
@@ -50,7 +50,7 @@ pub struct Settings {
     pub scale: Scale,
     /// Main key 1..=7 (p.26).
     pub shuffle: usize,
-    /// Flam interval 1..=8, set with main keys 9..=16 (p.26).
+    /// Flam level 0..=7, set with main keys 9..=16, or 7 with key 8 (p.26).
     pub flam: usize,
     /// Chained to the next pattern of its group (p.28).
     pub chained: bool,
@@ -58,7 +58,7 @@ pub struct Settings {
 
 impl Default for Settings {
     fn default() -> Self {
-        Self { last_step: 16, scale: Scale::Sixteenth, shuffle: 1, flam: 1, chained: false }
+        Self { last_step: 16, scale: Scale::Sixteenth, shuffle: 1, flam: 0, chained: false }
     }
 }
 
@@ -67,7 +67,7 @@ impl Settings {
         (self.last_step as u32 - 1)
             | (self.scale as u32) << 4
             | (self.shuffle as u32 - 1) << 6
-            | (self.flam as u32 - 1) << 9
+            | (self.flam as u32) << 9
             | (self.chained as u32) << 12
     }
 
@@ -76,13 +76,14 @@ impl Settings {
             last_step: (bits & 15) as usize + 1,
             scale: Scale::ALL[(bits >> 4 & 3) as usize],
             shuffle: ((bits >> 6 & 7) as usize + 1).min(7),
-            flam: (bits >> 9 & 7) as usize + 1,
+            flam: (bits >> 9 & 7) as usize,
             chained: bits >> 12 & 1 != 0,
         }
     }
 }
 
-/// One step of one instrument lane.
+/// One step of one instrument lane. A note is weak, strong with `accent`, or a flam with `flam`; for
+/// BD..HT these are the firmware's 2-bit states 10, 01 and 11.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Note {
     pub on: bool,
@@ -383,15 +384,15 @@ mod tests {
     #[test]
     fn memory_round_trips_through_bytes() {
         let memory = Memory::default();
-        memory.set_note(1, 20, 3, 7, Note { on: true, accent: true, flam: true });
-        memory.set_settings(1, 20, Settings { last_step: 12, scale: Scale::EighthTriplet, shuffle: 5, flam: 8, chained: true });
+        memory.set_note(1, 20, 3, 7, Note { on: true, accent: false, flam: true });
+        memory.set_settings(1, 20, Settings { last_step: 12, scale: Scale::EighthTriplet, shuffle: 5, flam: 7, chained: true });
         memory.enter_measure(1, 2, 0, 20);
         memory.set_track_tempo(1, 2, 133.0);
 
         let loaded = Memory::from_bytes(&memory.to_bytes()).unwrap();
 
         assert_eq!(loaded.to_bytes(), memory.to_bytes());
-        assert_eq!(loaded.note(1, 20, 3, 7), Note { on: true, accent: true, flam: true });
+        assert_eq!(loaded.note(1, 20, 3, 7), Note { on: true, accent: false, flam: true });
     }
 
     #[test]

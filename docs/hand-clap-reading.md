@@ -39,7 +39,7 @@ The model uses R221 in series: the TR-808's topology, and Lemus's reading of a c
 - **Teeth (ngspice, code 10): 0, 12.97, 25.59, 31.69 ms**, gaps 13.0 / 12.6 / 6.1 ms. The window (31.7 ms) is right, but the printed C65 makes the period too long, so the last tooth comes only 6.1 ms after the third. The p.9 oscillogram and Lemus's units (0.5/10.8/22.6/32.4 ms) are evenly spaced at about 10.7 ms; that needs C65 about 0.39µ (−17 %, within an electrolytic's tolerance; Lemus fits −17 %). The model now uses 0.39µ: two independent sources (Roland's own oscillogram and measured units) outweigh one printed electrolytic value. ngspice then gives teeth at 0, 11.25, 22.0, 31.75 ms (gaps 11.3 / 10.8 / 9.8 ms).
 
 ## TM
-The ADJUSTMENT was done on `spice/hand_clap.cir`: LEVEL 0.5, accent code 10 (the note gives none; 10 is an unaccented step), NOISE as `trrandom(1 3.333u 0 13 7.5)` (`nrand=1`), peak-to-peak of IC28a's output over 400 ms from the hit, three seeds (`.options seed=1..3`), no jack-board load (a plug in MULTI OUT opens the normal contact).
+The ADJUSTMENT was done on `spice/hand_clap.cir`: LEVEL 0.5, accent code 10 (the note gives none; the firmware writes 21 for an unaccented clap, see firmware-reading.md), NOISE as `trrandom(1 3.333u 0 13 7.5)` (`nrand=1`), peak-to-peak of IC28a's output over 400 ms from the hit, three seeds (`.options seed=1..3`), no jack-board load (a plug in MULTI OUT opens the normal contact).
 
 | TM | Vp-p, seeds 1 / 2 / 3 | mean |
 |---|---|---|

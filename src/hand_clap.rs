@@ -123,8 +123,12 @@ impl HandClap {
 
 impl Voice for HandClap {
     fn trigger(&mut self, _variant: usize, accent_volts: f64) {
-        self.buffer = accent_buffer(accent_volts);
+        self.hold_accent(accent_volts);
         self.trig_left = (TRIG_SECONDS / self.h).round() as u32;
+    }
+
+    fn hold_accent(&mut self, accent_volts: f64) {
+        self.buffer = accent_buffer(accent_volts);
     }
 
     /// Panel order: LEVEL.
