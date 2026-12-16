@@ -335,7 +335,8 @@ impl AntiLogBase {
 /// low-passes → output capacitor → LEVEL amplifier. The transimpedance stage runs at a noise gain of
 /// ~160, so its op-amp's gain-bandwidth shapes the VCA: it is the netlists' M5218 macro-model.
 struct Chain {
-    dt: f64,
+    /// C_COUPLING's volts per DAC-resistor volt in one substep.
+    coupling_rate: f64,
     /// 1 / (1 + dt / (R C)): the op-amp's leaky integrator, implicit Euler.
     hold: f64,
     /// Op-amp output volts per unit of tanh swing in one substep.
@@ -361,7 +362,7 @@ impl Chain {
         let hold = 1.0 / (1.0 + dt / (OPAMP_OHMS * OPAMP_FARADS));
         let (a, b) = filter_matrices(output_farads);
         Self {
-            dt,
+            coupling_rate: dt / (DAC_OHMS * C_COUPLING),
             hold,
             slew: dt / OPAMP_FARADS * OPAMP_AMPS * hold,
             coupling: LOGIC_VOLTS * MID_CODE / 63.0,
@@ -389,15 +390,21 @@ impl Chain {
                 let swing = tanh(-OPAMP_GAIN * vg);
                 output = held + self.slew * swing;
                 let d_output = -self.slew * OPAMP_GAIN * (1.0 - swing * swing);
-                let (ic, slope) = collector_current(vg - n, base_current, BJT_BF, BJT_BR);
-                let f1 = (drive - n) * (1.0 / DAC_OHMS) - n * (1.0 / R_SHUNT) + base_current + ic;
-                let f2 = (output - vg) * (1.0 / R_VCA_FEEDBACK) - ic;
-                let (j11, j12) = (-1.0 / DAC_OHMS - 1.0 / R_SHUNT - slope, slope);
-                let (j21, j22) = (slope, (d_output - 1.0) * (1.0 / R_VCA_FEEDBACK) - slope);
-                let inverse_det = 1.0 / (j11 * j22 - j12 * j21);
-                inverse = [j22 * inverse_det, -j12 * inverse_det, -j21 * inverse_det, j11 * inverse_det];
-                let dn = (f1 * inverse[0] + f2 * inverse[1]).clamp(-0.02, 0.02);
-                let dvg = (f1 * inverse[2] + f2 * inverse[3]).clamp(-0.02, 0.02);
+                // `collector_current` with the system scaled by its denominator squared: one division.
+                let reverse = ((vg - n) * (-1.0 / VT)).exp();
+                let d = 1.0 / BJT_BF + reverse * (1.0 / BJT_BR);
+                let d2 = d * d;
+                let ic = base_current * (1.0 - (1.0 + 1.0 / BJT_BR) * reverse) * d;
+                let slope = base_current * ((1.0 + 1.0 / BJT_BR) / BJT_BF + 1.0 / BJT_BR) / VT * reverse;
+                let f1 = ((drive - n) * (1.0 / DAC_OHMS) - n * (1.0 / R_SHUNT) + base_current) * d2 + ic;
+                let f2 = (output - vg) * (1.0 / R_VCA_FEEDBACK) * d2 - ic;
+                let j11 = (-1.0 / DAC_OHMS - 1.0 / R_SHUNT) * d2 - slope;
+                let j22 = (d_output - 1.0) * (1.0 / R_VCA_FEEDBACK) * d2 - slope;
+                let inverse_det = 1.0 / (j11 * j22 - slope * slope);
+                let dn = ((f1 * j22 - f2 * slope) * inverse_det).clamp(-0.02, 0.02);
+                let dvg = ((f2 * j11 - f1 * slope) * inverse_det).clamp(-0.02, 0.02);
+                let unscaled = inverse_det * d2;
+                inverse = [j22 * unscaled, -slope * unscaled, -slope * unscaled, j11 * unscaled];
                 n -= dn;
                 vg -= dvg;
                 if dn.abs() < NEWTON_VOLTS && dvg.abs() < NEWTON_VOLTS {
@@ -407,7 +414,7 @@ impl Chain {
             }
             (self.node, self.virtual_ground, self.opamp) = (n, vg, output);
             self.last = (drive, held, inverse);
-            self.coupling += self.dt * (drive - n) / (DAC_OHMS * C_COUPLING);
+            self.coupling += self.coupling_rate * (drive - n);
         }
         self.filter.step([self.opamp]);
         let s = &self.filter.state;
