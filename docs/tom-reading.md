@@ -89,6 +89,34 @@ That corroborates the two soft reads.
   Rust treats it as undriven. Every diode on it is reverse-biased either way.
 - **TRIG window**: the output during TRIG (0–2 ms) depends on where the free-running VCOs are when the hit lands, so it is not compared.
 
+## Decay shape: no second slope in the circuit
+A recording of a real unit shows MID with a long low tail (about −22 dB at 250 ms, −30 dB at 300 ms). The model has
+one slope that steepens. Refs in this section are MID's. MID, TUNE 0.44, DECAY 0.5, LEVEL 0.5, code 10, 10 ms RMS in dB re the 2–30 ms peak:
+
+| ms | 50 | 100 | 150 | 200 | 250 | 300 |
+|---|---|---|---|---|---|---|
+| ngspice | −3.8 | −9.4 | −16.0 | −25.4 | −37.5 | −52.0 |
+| Rust | −3.8 | −9.5 | −15.9 | −25.3 | −37.4 | −51.9 |
+| ngspice, R167 2.2k | −2.6 | −7.8 | −14.5 | −24.9 | −38.6 | −53.5 |
+
+- **Q26 (VCO1) carries the output.** Q27 (VCO2) sits about 29 dB down, and Q28 (VCO3) is below −30 dB from 100 ms on.
+- **Q26 shuts off as its base runs down.** ENV1 (C36) drains only into Q26's base. ENV2 (C37) sinks current from that base
+  through R169 once it falls below it, because DECAY drains C37 to ground through R161. The base settles near the
+  R168/R169-weighted mean of the two envelopes. The VCA stops when that mean reaches the junction's conduction point,
+  and that cut-off makes the decay steepen.
+- **The connections were re-read on the 400 dpi scan.** R169 from Q26's base to the ENV2 line, R161 from C35 to C37,
+  VR14 wired as a rheostat into R171, and D29/D30/D43 on the accent line are all as modelled. A second, independent
+  reading agrees.
+- **VCO2 cannot supply the tail.** With R167 at 2.2k, VCO2 rises by 17 dB, but ENV2 gates it, so the tail still collapses.
+  The VCO triangles keep a constant amplitude: only the VCAs shape the decay.
+- **TOM NOISE cannot supply it either.** With the noise generator running, the envelope is unchanged to 0.1 dB.
+  ENV3 parks below Q28's conduction point.
+- **The p.9 MT/HT trace shows no long tail.** Its peak-to-peak span, in dB, falls at a steady, then steepening rate:
+  about 0.11, 0.12, then 0.18 dB per pixel. It reaches the line-width floor (about −25 dB) with no flattening.
+- **What is left lies outside the schematic.** Candidates are the recording chain (it already puts the BD click 11 dB
+  above the model at 75 ms), the tantalum envelope capacitors' dielectric absorption, and the VCA transistors' I_S / B_R.
+  The last two set how long the base stays above conduction. The scan gives no value for them.
+
 Reference numbers (TUNE 0.5, LEVEL 0.5, DECAY 0.5, accent DAC code 47, NOISE held at 7.5 V, 201 ms settle before the hit):
 
 | | ngspice | Rust |
