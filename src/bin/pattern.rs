@@ -7,13 +7,14 @@ use tr909::wav;
 const SAMPLE_RATE: u32 = 48_000;
 
 /// One bar per row, 16 steps; `x` plays, `X` plays accented.
-const PATTERN: [(&str, &str); 6] = [
+const PATTERN: [(&str, &str); 7] = [
     ("BD", "x...x...x...x..."),
     ("SD", "....x.......X..."),
     ("CH", "x.x.x.x.x.x.x..."),
     ("OH", "..............x."),
     ("CP", "....x.......x..."),
     ("LT", "...........x..x."),
+    ("RS", "..x.......x....."),
 ];
 
 fn main() {

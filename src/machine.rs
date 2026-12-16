@@ -5,6 +5,8 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU16, AtomicU32, Ordering};
 
 use crate::bass_drum::{BassDrum, Knobs};
+use crate::hand_clap::HandClap;
+use crate::rim_shot::RimShot;
 use crate::noise::NoiseGenerator;
 use crate::rom_voice::{Cymbal, HiHat, Roms};
 use crate::voice::Voice;
@@ -166,8 +168,8 @@ pub fn voices(sample_rate: f64, roms: Roms) -> Vec<Box<dyn Voice>> {
         Box::new(Silent),
         Box::new(Silent),
         Box::new(Silent),
-        Box::new(Silent),
-        Box::new(Silent),
+        Box::new(RimShot::new(sample_rate)),
+        Box::new(HandClap::new(sample_rate)),
         Box::new(HiHat::new(sample_rate, roms.hihat)),
         Box::new(Cymbal::new(sample_rate, roms.crash)),
         Box::new(Cymbal::new(sample_rate, roms.ride)),
