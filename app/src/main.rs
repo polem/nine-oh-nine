@@ -10,7 +10,7 @@ use tr909::machine::Shared;
 
 fn main() {
     let shared = Arc::new(Shared::default());
-    load_deep_house_groove(&shared);
+    load_detroit_techno_groove(&shared);
     let _stream = audio::start(shared.clone());
     application().run(move |cx: &mut App| {
         cx.text_system()
@@ -72,5 +72,41 @@ fn load_deep_house_groove(shared: &Shared) {
     shared.set_knob(0, 3, 0.9);
     shared.set_knob(2, 0, 0.3);
     shared.set_knob(9, 0, 0.35);
+    shared.set_running(true);
+}
+
+/// A 90s Detroit techno groove at 138 BPM: driving kick, sixteenth hats with off-beat accents,
+/// a 3-3-3-3-2-2 rim shot figure against high, short toms.
+fn load_detroit_techno_groove(shared: &Shared) {
+    const ROWS: [(usize, &str); 7] = [
+        (0, "x...x...x...x..."),
+        (6, "....x.......x..."),
+        (7, "xx.xxx.xxx.xxx.x"),
+        (8, "..x...x...x...x."),
+        (5, "x..x..x..x..x.x."),
+        (2, "......x.......x."),
+        (4, "...x.......x...."),
+    ];
+    for (track, row) in ROWS {
+        for (step, cell) in row.chars().enumerate() {
+            if cell == 'x' {
+                shared.toggle_step(track, step);
+            }
+        }
+    }
+    for step in [2, 6, 10, 14] {
+        shared.toggle_accent(step);
+    }
+    shared.set_tempo(138.0);
+    shared.set_total_accent(0.8);
+    shared.set_knob(0, 0, 0.55);
+    shared.set_knob(0, 2, 1.0);
+    shared.set_knob(0, 3, 0.45);
+    shared.set_knob(2, 0, 0.7);
+    shared.set_knob(2, 2, 0.3);
+    shared.set_knob(4, 0, 0.75);
+    shared.set_knob(4, 2, 0.3);
+    shared.set_knob(7, 1, 0.3);
+    shared.set_knob(7, 2, 0.35);
     shared.set_running(true);
 }
