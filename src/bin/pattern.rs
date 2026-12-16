@@ -1,7 +1,7 @@
-use std::{env, fs::File, io::BufWriter, path::PathBuf, sync::Arc};
+use std::{env, fs::File, io::BufWriter, sync::Arc};
 
 use tr909::machine::{self, Machine, Shared, TRACKS};
-use tr909::rom_voice::Roms;
+use tr909::rom_voice::{Roms, rom_dir};
 use tr909::wav;
 
 const SAMPLE_RATE: u32 = 48_000;
@@ -32,11 +32,8 @@ fn main() {
             }
         }
     }
-    let rom_dir = env::var_os("TR909_ROMS")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from(env::var_os("HOME").unwrap_or_default()).join(".tr909/roms"));
     let mut machine =
-        Machine::new(SAMPLE_RATE as f64, shared.clone(), machine::voices(SAMPLE_RATE as f64, Roms::load(&rom_dir)));
+        Machine::new(SAMPLE_RATE as f64, shared.clone(), machine::voices(SAMPLE_RATE as f64, Roms::load(&rom_dir())));
     shared.set_running(true);
     let bars = 2.0;
     let mut out = vec![0.0f32; (SAMPLE_RATE as f64 * bars * 4.0 * 60.0 / 128.0) as usize];

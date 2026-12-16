@@ -5,7 +5,7 @@ use cpal::{FromSample, SampleFormat, SizedSample, Stream, StreamConfig};
 use rtrb::Consumer;
 use tr909::machine::{self, Machine, Shared};
 use tr909::midi::Event;
-use tr909::rom_voice::Roms;
+use tr909::rom_voice::{Roms, rom_dir};
 
 use crate::midi::{APPLIED, BUFFER_FRAMES, QUEUE, Timed, host_micros};
 
@@ -90,11 +90,4 @@ fn place_midi(midi: &mut [Consumer<Timed>], due: &mut Vec<(usize, usize, Event)>
         }
     }
     due.sort_unstable_by_key(|&(at, order, _)| (at, order));
-}
-
-/// `$TR909_ROMS`, else `~/.tr909/roms`.
-pub fn rom_dir() -> std::path::PathBuf {
-    std::env::var_os("TR909_ROMS")
-        .map(Into::into)
-        .unwrap_or_else(|| std::path::PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".tr909/roms"))
 }

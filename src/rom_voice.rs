@@ -4,7 +4,7 @@
 //! `spice/cymbal.cir`; reads in `docs/rom-voices-reading.md`. No ROM data ships with this crate: without
 //! user dumps a stand-in synth, which is not the 909 sound, feeds the same DAC.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
 use crate::linear::{Matrix, Trapezoid};
@@ -80,6 +80,13 @@ pub struct Roms {
     pub hihat: Option<Vec<u8>>,
     pub crash: Option<Vec<u8>>,
     pub ride: Option<Vec<u8>>,
+}
+
+/// `$TR909_ROMS`, else `~/.tr909/roms`.
+pub fn rom_dir() -> PathBuf {
+    std::env::var_os("TR909_ROMS")
+        .map(Into::into)
+        .unwrap_or_else(|| PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".tr909/roms"))
 }
 
 impl Roms {

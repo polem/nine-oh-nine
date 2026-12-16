@@ -135,11 +135,19 @@ impl Voice for Toms {
     }
 
     fn process(&mut self, noise: f64) -> f64 {
+        let mut out = [0.0; 3];
+        self.process_outputs(noise, &mut out);
+        out.iter().sum()
+    }
+
+    fn process_outputs(&mut self, noise: f64, out: &mut [f64]) {
         let lines = self.toms.each_ref().map(|tom| tom.accent_line());
         let trig = lines.iter().any(Option::is_some);
         let accent_line = lines.into_iter().flatten().reduce(f64::max);
         let tom_noise = self.tom_noise.process(noise, trig, accent_line);
-        self.toms.iter_mut().zip(lines).map(|(tom, line)| tom.process(tom_noise, line)).sum()
+        for ((tom, line), out) in self.toms.iter_mut().zip(lines).zip(out) {
+            *out = tom.process(tom_noise, line);
+        }
     }
 }
 

@@ -20,4 +20,9 @@ pub trait Voice: Send {
     fn set_knob(&mut self, knob: usize, position: f64);
     /// Next output sample in volts. `noise` is the shared NOISE net in volts.
     fn process(&mut self, noise: f64) -> f64;
+    /// Next samples of the voice's individual outputs, which sum to [`Voice::process`]: one per output,
+    /// three for the toms.
+    fn process_outputs(&mut self, noise: f64, out: &mut [f64]) {
+        out[0] = self.process(noise);
+    }
 }

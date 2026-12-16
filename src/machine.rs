@@ -65,6 +65,11 @@ pub const TRACKS: [Track; 11] = [
     Track { name: "RD", voice: 7, variant: 0 },
 ];
 
+/// The individual output jacks; closed and open hi-hat share HH.
+pub const OUTPUTS: [&str; 10] = ["BD", "SD", "LT", "MT", "HT", "RS", "CP", "HH", "CR", "RD"];
+/// First of each voice's [`OUTPUTS`].
+const FIRST_OUTPUT: [usize; VOICE_COUNT] = [0, 1, 2, 5, 6, 7, 8, 9];
+
 fn knob_offset(section: usize) -> usize {
     SECTIONS[..section].iter().map(|s| s.knobs.len()).sum()
 }
@@ -534,13 +539,19 @@ impl Machine {
 
     /// Fills `out` with mono samples at digital full scale.
     pub fn render(&mut self, out: &mut [f32]) {
+        self.render_outputs(out, |_, _| {});
+    }
+
+    /// [`Machine::render`] that also hands `outputs` each sample's index and its [`OUTPUTS`] at digital
+    /// full scale, before VOLUME, as the jacks are.
+    pub fn render_outputs(&mut self, out: &mut [f32], mut outputs: impl FnMut(usize, [f32; OUTPUTS.len()])) {
         self.apply_knobs();
         self.follow_transport();
         self.trigger_pads();
 
         let volume = self.shared.volume() as f64;
         let tempo_mode = self.shared.tempo_mode();
-        for sample in out {
+        for (index, sample) in out.iter_mut().enumerate() {
             if self.running && tempo_mode == TempoMode::Internal {
                 while self.running && self.samples_to_next_tick <= 0.0 {
                     self.clock_tick();
@@ -567,8 +578,12 @@ impl Machine {
             }
             self.samples_to_next_scan -= 1.0;
             let noise = self.noise.next();
-            let mix: f64 = self.voices.iter_mut().map(|v| v.process(noise)).sum();
-            *sample = (volume * mix / VOLTS_AT_FULL_SCALE) as f32;
+            let mut volts = [0.0; OUTPUTS.len()];
+            for (voice, &first) in self.voices.iter_mut().zip(&FIRST_OUTPUT) {
+                voice.process_outputs(noise, &mut volts[first..]);
+            }
+            outputs(index, volts.map(|v| (v / VOLTS_AT_FULL_SCALE) as f32));
+            *sample = (volume * volts.iter().sum::<f64>() / VOLTS_AT_FULL_SCALE) as f32;
         }
     }
 
@@ -1225,5 +1240,30 @@ mod tests {
 
         let s = shared.selection();
         assert_eq!((s.mode, s.bank, s.track), (Mode::TrackPlay, 1, 1));
+    }
+
+    #[test]
+    fn a_mid_tom_hit_sounds_on_its_own_output_and_the_mix_is_the_outputs_at_volume() {
+        let shared = Arc::new(Shared::default());
+        shared.set_volume(0.8);
+        let mut machine = Machine::new(RATE, shared, voices(RATE, Roms { hihat: None, crash: None, ride: None }));
+        // The hand clap settles from power-up for a while.
+        let mut mix = vec![0f32; 5_000];
+        machine.render(&mut mix);
+        let mut peaks = [0f32; OUTPUTS.len()];
+        let mut sums = vec![0f32; 5_000];
+
+        machine.midi(Event::Note { track: 3, velocity: 100 });
+        machine.render_outputs(&mut mix, |index, outputs| {
+            sums[index] = outputs.iter().sum();
+            for (peak, sample) in peaks.iter_mut().zip(outputs) {
+                *peak = peak.max(sample.abs());
+            }
+        });
+
+        let loudest = peaks.iter().enumerate().max_by(|a, b| a.1.total_cmp(b.1)).unwrap().0;
+        assert_eq!(OUTPUTS[loudest], "MT");
+        assert!(peaks.iter().enumerate().all(|(jack, &peak)| jack == loudest || peak < 1e-3 * peaks[loudest]), "{peaks:?}");
+        assert!(mix.iter().zip(&sums).all(|(m, s)| (m - 0.8 * s).abs() < 1e-5));
     }
 }

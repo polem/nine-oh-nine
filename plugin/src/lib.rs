@@ -1,94 +1,101 @@
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
 
 use nih_plug::prelude::*;
-use nih_plug_egui::{EguiState, create_egui_editor, egui, widgets};
-use tr909::voice::accent_dac_volts;
-use tr909::{BassDrum, Knobs, NoiseGenerator};
+use tr909::machine::{self, Machine, OUTPUTS, SECTIONS, Shared};
+use tr909::midi::{Event, key_track};
+use tr909::rom_voice::{Roms, rom_dir};
 
-/// The circuit's output swing in volts that maps to digital full scale.
-const VOLTS_AT_FULL_SCALE: f32 = 5.0;
-/// Accent DAC codes at velocity 0 and 1: the machine's weak step and its strong step at full TOTAL ACCENT.
-const ACCENT_CODES: (u8, u8) = (10, 47);
+/// Longest render between parameter updates, so VOLUME's smoothing steps every 64 samples at most.
+const MAX_BLOCK: usize = 64;
 
-pub struct Tr909Bd {
-    params: Arc<BdParams>,
-    hit_from_editor: Arc<AtomicBool>,
-    drum: Option<BassDrum>,
-    noise: Option<NoiseGenerator>,
+pub struct Tr909 {
+    params: Arc<Tr909Params>,
+    shared: Arc<Shared>,
+    machine: Option<Machine>,
 }
 
-#[derive(Params)]
-struct BdParams {
-    #[persist = "editor-state"]
-    editor_state: Arc<EguiState>,
-    #[id = "tune"]
-    tune: FloatParam,
-    #[id = "decay"]
-    decay: FloatParam,
-    #[id = "attack"]
-    attack: FloatParam,
-    #[id = "level"]
-    level: FloatParam,
+pub struct Tr909Params {
+    /// The panel knobs in [`SECTIONS`] order.
+    knobs: Vec<FloatParam>,
+    total_accent: FloatParam,
+    volume: FloatParam,
 }
 
-fn knob(name: &str, default: f32) -> FloatParam {
+fn knob(name: String, default: f32) -> FloatParam {
     FloatParam::new(name, default, FloatRange::Linear { min: 0.0, max: 1.0 })
         .with_value_to_string(formatters::v2s_f32_rounded(2))
 }
 
-impl Default for BdParams {
+fn id(name: &str) -> String {
+    name.to_lowercase().replace([' ', '-'], "_")
+}
+
+impl Default for Tr909Params {
     fn default() -> Self {
+        let knobs = SECTIONS
+            .iter()
+            .flat_map(|s| s.knobs.iter().map(|&(name, default)| knob(format!("{} {name}", s.name), default)))
+            .collect();
+        let shared = Shared::default();
         Self {
-            editor_state: EguiState::from_size(320, 260),
-            tune: knob("Tune", 0.5),
-            decay: knob("Decay", 0.75),
-            attack: knob("Attack", 1.0),
-            level: knob("Level", 0.5),
+            knobs,
+            total_accent: knob("TOTAL ACCENT".into(), shared.total_accent()),
+            volume: knob("VOLUME".into(), shared.volume()).with_smoother(SmoothingStyle::Linear(10.0)),
         }
     }
 }
 
-impl BdParams {
-    fn knobs(&self, accent: f64) -> Knobs {
-        Knobs {
-            tune: self.tune.value() as f64,
-            decay: self.decay.value() as f64,
-            attack: self.attack.value() as f64,
-            level: self.level.value() as f64,
-            accent,
-        }
+unsafe impl Params for Tr909Params {
+    fn param_map(&self) -> Vec<(String, ParamPtr, String)> {
+        let sections = SECTIONS.iter().flat_map(|s| s.knobs.iter().map(move |&(name, _)| (s.name, name)));
+        let knobs = sections
+            .zip(&self.knobs)
+            .map(|((section, name), param)| (id(&format!("{section} {name}")), param.as_ptr(), section.to_string()));
+        let master = [("total_accent", &self.total_accent), ("volume", &self.volume)]
+            .map(|(id, param)| (id.to_string(), param.as_ptr(), String::new()));
+        knobs.chain(master).collect()
     }
 }
 
-impl Default for Tr909Bd {
+impl Tr909Params {
+    fn apply(&self, shared: &Shared, samples: usize) {
+        let mut knobs = self.knobs.iter();
+        for (section, spec) in SECTIONS.iter().enumerate() {
+            for (knob, param) in (0..spec.knobs.len()).zip(&mut knobs) {
+                shared.set_knob(section, knob, param.value());
+            }
+        }
+        shared.set_total_accent(self.total_accent.value());
+        shared.set_volume(self.volume.smoothed.next_step(samples as u32));
+    }
+}
+
+impl Default for Tr909 {
     fn default() -> Self {
-        Self { params: Arc::new(BdParams::default()), hit_from_editor: Arc::new(AtomicBool::new(false)), drum: None, noise: None }
+        Self { params: Arc::new(Tr909Params::default()), shared: Arc::new(Shared::default()), machine: None }
     }
 }
 
-impl Plugin for Tr909Bd {
-    const NAME: &'static str = "TR-909 BD";
-    const VENDOR: &'static str = "perso";
+fn note_event(note: u8, velocity: f32) -> Option<Event> {
+    let velocity = (velocity * 127.0).round() as u8;
+    key_track(note).filter(|_| velocity > 0).map(|track| Event::Note { track, velocity })
+}
+
+impl Plugin for Tr909 {
+    const NAME: &'static str = "TR-909";
+    const VENDOR: &'static str = "tr909 emulation";
     const URL: &'static str = "";
     const EMAIL: &'static str = "";
     const VERSION: &'static str = env!("CARGO_PKG_VERSION");
 
-    // Hosts get the stereo layout. The second one lets the standalone open interfaces that only take
-    // their full channel count (a Traktor Audio 6); the drum plays on outputs 1-2.
-    const AUDIO_IO_LAYOUTS: &'static [AudioIOLayout] = &[
-        AudioIOLayout {
-            main_input_channels: None,
-            main_output_channels: NonZeroU32::new(2),
-            ..AudioIOLayout::const_default()
-        },
-        AudioIOLayout {
-            main_input_channels: None,
-            main_output_channels: NonZeroU32::new(6),
-            names: PortNames { layout: Some("Stereo on outputs 1-2 of 6"), ..PortNames::const_default() },
-            ..AudioIOLayout::const_default()
-        },
-    ];
+    const AUDIO_IO_LAYOUTS: &'static [AudioIOLayout] = &[AudioIOLayout {
+        main_input_channels: None,
+        main_output_channels: NonZeroU32::new(2),
+        // Mono jacks would be truer, but clap-wrapper's AUv2 then offers mono on the main bus and fails auval.
+        aux_output_ports: &[new_nonzero_u32(2); OUTPUTS.len()],
+        names: PortNames { main_output: Some("Mix"), aux_outputs: &OUTPUTS, ..PortNames::const_default() },
+        ..AudioIOLayout::const_default()
+    }];
     const MIDI_INPUT: MidiConfig = MidiConfig::Basic;
 
     type SysExMessage = ();
@@ -98,95 +105,102 @@ impl Plugin for Tr909Bd {
         self.params.clone()
     }
 
-    fn editor(&mut self, _async_executor: AsyncExecutor<Self>) -> Option<Box<dyn Editor>> {
-        let params = self.params.clone();
-        let hit = self.hit_from_editor.clone();
-        create_egui_editor(self.params.editor_state.clone(), (), |_, _| {}, move |ctx, setter, _| {
-            egui::CentralPanel::default().show(ctx, |ui| {
-                ui.heading("TR-909 Bass Drum");
-                for (label, param) in [
-                    ("Tune", &params.tune),
-                    ("Attack", &params.attack),
-                    ("Decay", &params.decay),
-                    ("Level", &params.level),
-                ] {
-                    ui.label(label);
-                    ui.add(widgets::ParamSlider::for_param(param, setter));
-                }
-                ui.add_space(8.0);
-                let pad = ui.add_sized([ui.available_width(), 48.0], egui::Button::new("HIT  (space)"));
-                if pad.clicked() || ui.input(|i| i.key_pressed(egui::Key::Space)) {
-                    hit.store(true, Ordering::Relaxed);
-                }
-            });
-        })
-    }
-
     fn initialize(
         &mut self,
         _layout: &AudioIOLayout,
         buffer_config: &BufferConfig,
         _context: &mut impl InitContext<Self>,
     ) -> bool {
-        self.drum = Some(BassDrum::new(buffer_config.sample_rate as f64, self.params.knobs(accent_dac_volts(ACCENT_CODES.1))));
-        self.noise = Some(NoiseGenerator::new(buffer_config.sample_rate as f64));
+        let rate = buffer_config.sample_rate as f64;
+        self.machine = Some(Machine::new(rate, self.shared.clone(), machine::voices(rate, Roms::load(&rom_dir()))));
         true
     }
 
     fn process(
         &mut self,
         buffer: &mut Buffer,
-        _aux: &mut AuxiliaryBuffers,
+        aux: &mut AuxiliaryBuffers,
         context: &mut impl ProcessContext<Self>,
     ) -> ProcessStatus {
-        let (Some(drum), Some(noise)) = (self.drum.as_mut(), self.noise.as_mut()) else {
+        let Some(machine) = self.machine.as_mut() else {
             return ProcessStatus::Normal;
         };
-        let mut accent = drum.knobs().accent;
-        drum.set_knobs(self.params.knobs(accent));
-        if self.hit_from_editor.swap(false, Ordering::Relaxed) {
-            accent = accent_dac_volts(ACCENT_CODES.1);
-            drum.set_knobs(self.params.knobs(accent));
-            drum.trigger();
-        }
-
-        let mut next_event = context.next_event();
-        for (sample_id, channel_samples) in buffer.iter_samples().enumerate() {
-            while let Some(event) = next_event {
-                if event.timing() > sample_id as u32 {
-                    break;
+        let len = buffer.samples();
+        let [left, right] = buffer.as_slice() else { unreachable!("the main output is stereo") };
+        let mut from = 0;
+        let mut next = context.next_event();
+        while from < len {
+            while let Some(event) = next
+                && event.timing() as usize <= from
+            {
+                if let NoteEvent::NoteOn { note, velocity, .. } = event
+                    && let Some(event) = note_event(note, velocity)
+                {
+                    machine.midi(event);
                 }
-                if let NoteEvent::NoteOn { velocity, .. } = event {
-                    let (low, high) = ACCENT_CODES;
-                    accent = accent_dac_volts(low + ((high - low) as f32 * velocity).round() as u8);
-                    drum.set_knobs(self.params.knobs(accent));
-                    drum.trigger();
+                next = context.next_event();
+            }
+            let to = next.map_or(len, |e| e.timing() as usize).min(len).min(from + MAX_BLOCK);
+            self.params.apply(&self.shared, to - from);
+            machine.render_outputs(&mut left[from..to], |index, outputs| {
+                // A host that leaves an output unconnected passes it empty.
+                for (jack, sample) in aux.outputs.iter_mut().zip(outputs) {
+                    for channel in jack.as_slice() {
+                        if let Some(out) = channel.get_mut(from + index) {
+                            *out = sample;
+                        }
+                    }
                 }
-                next_event = context.next_event();
-            }
-            let out = drum.process(noise.next()) as f32 / VOLTS_AT_FULL_SCALE;
-            for (channel, sample) in channel_samples.into_iter().enumerate() {
-                *sample = if channel < 2 { out } else { 0.0 };
-            }
+            });
+            right[from..to].copy_from_slice(&left[from..to]);
+            from = to;
         }
         ProcessStatus::KeepAlive
     }
 }
 
-impl ClapPlugin for Tr909Bd {
-    const CLAP_ID: &'static str = "perso.tr909.bass-drum";
-    const CLAP_DESCRIPTION: Option<&'static str> = Some("TR-909 bass drum, circuit model");
+impl ClapPlugin for Tr909 {
+    const CLAP_ID: &'static str = "org.tr909-emulation.tr909";
+    const CLAP_DESCRIPTION: Option<&'static str> = Some("TR-909 rhythm composer, circuit model");
     const CLAP_MANUAL_URL: Option<&'static str> = None;
     const CLAP_SUPPORT_URL: Option<&'static str> = None;
-    const CLAP_FEATURES: &'static [ClapFeature] =
-        &[ClapFeature::Instrument, ClapFeature::Drum, ClapFeature::Mono];
+    const CLAP_FEATURES: &'static [ClapFeature] = &[ClapFeature::Instrument, ClapFeature::Drum, ClapFeature::DrumMachine];
 }
 
-impl Vst3Plugin for Tr909Bd {
-    const VST3_CLASS_ID: [u8; 16] = *b"Tr909BassDrumCir";
-    const VST3_SUBCATEGORIES: &'static [Vst3SubCategory] =
-        &[Vst3SubCategory::Instrument, Vst3SubCategory::Drum];
+impl Vst3Plugin for Tr909 {
+    const VST3_CLASS_ID: [u8; 16] = *b"Tr909EmuMachine1";
+    const VST3_SUBCATEGORIES: &'static [Vst3SubCategory] = &[Vst3SubCategory::Instrument, Vst3SubCategory::Drum];
 }
 
-nih_export_clap!(Tr909Bd);
-nih_export_vst3!(Tr909Bd);
+nih_export_clap!(Tr909);
+nih_export_vst3!(Tr909);
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn notes_take_the_909_key_map_and_their_velocity_as_the_firmware_does() {
+        assert_eq!(note_event(38, 1.0), Some(Event::Note { track: 1, velocity: 127 }));
+        assert_eq!(note_event(46, 0.5), Some(Event::Note { track: 8, velocity: 64 }));
+        assert_eq!(note_event(34, 1.0), None);
+        assert_eq!(note_event(36, 0.0), None);
+    }
+
+    #[test]
+    fn knob_parameters_drive_their_panel_knobs() {
+        let params = Tr909Params::default();
+        let shared = Shared::default();
+        shared.set_knob(0, 3, 0.0);
+        shared.set_knob(7, 2, 0.0);
+
+        params.apply(&shared, 1);
+
+        assert_eq!(shared.knob(0, 3), 0.75);
+        assert_eq!(shared.knob(7, 2), 0.5);
+        let ids: Vec<_> = params.param_map().into_iter().map(|(id, _, group)| format!("{group}/{id}")).collect();
+        assert_eq!(ids[3], "BASS DRUM/bass_drum_decay");
+        assert_eq!(ids[21], "HI-HAT/hi_hat_oh_decay");
+        assert_eq!(ids[26..], ["/total_accent", "/volume"]);
+    }
+}

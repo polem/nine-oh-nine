@@ -1,0 +1,21 @@
+cmake_minimum_required(VERSION 3.21)
+project(tr909_au VERSION 0.1.0 LANGUAGES C CXX OBJC OBJCXX)
+
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_LIBRARY_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR})
+set(CLAP_SDK_ROOT ${PLUGIN_DEPS}/clap)
+set(AUDIOUNIT_SDK_ROOT ${PLUGIN_DEPS}/AudioUnitSDK)
+add_subdirectory(${PLUGIN_DEPS}/clap-wrapper clap-wrapper EXCLUDE_FROM_ALL)
+
+add_library(tr909_auv2 MODULE)
+target_add_auv2_wrapper(
+    TARGET tr909_auv2
+    OUTPUT_NAME "TR-909"
+    BUNDLE_IDENTIFIER "org.tr909-emulation.tr909"
+    BUNDLE_VERSION ${PROJECT_VERSION}
+    INSTRUMENT_TYPE "aumu"
+    SUBTYPE_CODE "T909"
+    MANUFACTURER_CODE "Tr9e"
+    MANUFACTURER_NAME "tr909 emulation"
+    MACOS_EMBEDDED_CLAP_LOCATION ${CLAP_BUNDLE}
+)

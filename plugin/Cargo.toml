@@ -1,16 +1,11 @@
 [package]
-name = "tr909_bd"
+name = "tr909_plugin"
 version = "0.1.0"
 edition = "2024"
 
 [lib]
 crate-type = ["cdylib", "lib"]
 
-[[bin]]
-name = "tr909_bd"
-path = "src/main.rs"
-
 [dependencies]
 tr909 = { path = ".." }
-nih_plug = { git = "https://github.com/robbert-vdh/nih-plug.git", features = ["standalone"] }
-nih_plug_egui = { git = "https://github.com/robbert-vdh/nih-plug.git" }
+nih_plug = { git = "https://github.com/robbert-vdh/nih-plug.git" }
