@@ -17,12 +17,12 @@ Primary source: the 400 dpi scan of the service notes (synthxl.com copy). Board 
 | Low / mid / high tom | pitch within 0.3 %, RMS within 6 %; accented noise burst 1.6× high at 2–4 ms | R120 printed 47K, 4.7k used (p.9 confirms); C95/C97 swap still open | match: decay span and LT/MT/HT relative levels |
 | Rim shot | resonances within 0.6 %, RMS 9 % low at 10–20 ms | output taken at IC50a (drawing routes IC50b; p.9 supports IC50a) | plausible: clipped cycles line up |
 | Hand clap | tooth onsets within 0.25 ms, RMS within 2 % | R221 modelled in series (drawing shorts it, contradicting p.9); C65 0.39µ instead of the printed 0.47µ (p.9 and measured units); TM set to 0.275 | match: teeth at 0 / 11.25 / 22.0 / 31.75 ms, evenly spaced as drawn |
-| Hi-hat, crash, ride | envelopes within 1–3 % | **no ROM dumps: a stand-in source feeds the real DAC/envelope/VCA chain**; ROM clocks calibrated to the measured 30.54 kHz hi-hat read rate (the ideal astable gives 38 kHz), cymbals by the same ratio; ROM DAC bit weights inferred | OH and crash decay match; ride decay differs (attributed to the missing ROM) |
+| Hi-hat, crash, ride | envelopes within 1–3 % | real ROM samples when dumps sit in `~/.tr909/roms` (hihat.bin = C43, crash.bin = C42, ride.bin = C44), played in address order, data D2–D7 straight binary (checked on the dumps); a stand-in source otherwise; ROM clocks calibrated to the measured 30.54 kHz hi-hat read rate, cymbals by the same ratio | OH and crash decay match; ride decay differs (attributed to the missing ROM) |
 | Noise (shared) | n/a | 31-stage LFSR, taps 13/31, ~300 kHz clock (Electric Druid) | n/a |
 | Accent (all voices) | n/a | the CPU firmware picks the DAC codes: normal step code 10, accented 14..24 by TOTAL ACCENT | fitted: code 19 at centre gives accented/plain ratios 2.5/2.4/2.2/1.7 (BD/SD/LT/CH) vs drawn 2.6/2.2/2.0/1.8 |
 
 ## What "100 % faithful" needs
 
 - **The 909 firmware** (or measurements) to know the accent codes the CPU writes, instead of fitting them.
-- **ROM dumps** of PC42/PC43/PC44 for hi-hat, crash and ride. No circuit work replaces them.
+- **ROM dumps** of C42/C43/C44: supplied by the user for local use (not in the repository).
 - **Measurements of a real unit** to settle component tolerances and the op-amp slew question; the scan gives nominal values only.

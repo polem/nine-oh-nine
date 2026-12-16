@@ -35,11 +35,6 @@ const TUNE_OHMS: f64 = 10e3;
 const CYMBAL_INPUT_OHMS: f64 = 10e3;
 const CYMBAL_FARADS: f64 = 470e-12;
 
-/// Chip address bit driven by counter bit c0..c14 (p.11 pin numbers, HN61256 pinout).
-const HIHAT_CRASH_ADDRESS: [u8; 15] = [0, 1, 11, 10, 12, 9, 3, 4, 2, 5, 6, 8, 7, 14, 13];
-const RIDE_ADDRESS: [u8; 15] = [2, 11, 1, 0, 10, 3, 4, 12, 8, 13, 9, 6, 5, 7, 14];
-/// DAC weight of ROM data bits D0..D5, through the 4174 latch and the RM0621 rows.
-const DATA_WEIGHTS: [u8; 6] = [2, 8, 32, 16, 4, 1];
 /// RM0621, R = 5k: 5 V * code / 63 behind 5k / 1.96875.
 const DAC_OHMS: f64 = ACCENT_DAC_OHMS;
 const MID_CODE: f64 = 32.0;
@@ -97,12 +92,11 @@ impl Roms {
     }
 }
 
-fn chip_address(counter: usize, wiring: &[u8; 15]) -> usize {
-    wiring.iter().enumerate().filter(|&(bit, _)| counter >> bit & 1 == 1).map(|(_, &a)| 1 << a).sum()
-}
-
+/// The samples sit in D2..D7 in straight binary, and a dump read in address order plays in counter
+/// order: the crash and ride decay and the closed hat restarts at 0x6000 only that way
+/// (rom-voices-reading.md).
 fn dac_code(byte: u8) -> u8 {
-    DATA_WEIGHTS.iter().enumerate().filter(|&(bit, _)| byte >> bit & 1 == 1).map(|(_, &w)| w).sum()
+    byte >> 2
 }
 
 /// Two-gate 4011UB astable: the first gate inverts node X (through `input_ohms`, clamped by its
@@ -186,7 +180,6 @@ fn collector_current(vce: f64, ib: f64, bf: f64, br: f64) -> (f64, f64) {
 /// Counter, ROM (or stand-in) and latch: DAC codes per ROM clock, averaged over each audio sample.
 struct Playback {
     data: Option<Vec<u8>>,
-    wiring: &'static [u8; 15],
     stand_in: StandIn,
     position: f64,
     forced: usize,
@@ -197,10 +190,9 @@ struct Playback {
 }
 
 impl Playback {
-    fn new(data: Option<Vec<u8>>, wiring: &'static [u8; 15], stand_in: StandInSound) -> Self {
+    fn new(data: Option<Vec<u8>>, stand_in: StandInSound) -> Self {
         Self {
             data,
-            wiring,
             stand_in: StandIn::new(stand_in),
             position: 0.0,
             forced: 0,
@@ -224,7 +216,7 @@ impl Playback {
         if n != self.latched {
             self.latched = n;
             self.latch = match &self.data {
-                Some(data) => dac_code(data[chip_address(n | self.forced, self.wiring)]) as f64,
+                Some(data) => dac_code(data[n | self.forced]) as f64,
                 None => (MID_CODE + 63.0 * self.stand_in.next(rom_hz, noise)).round().clamp(0.0, 63.0),
             };
         }
@@ -267,7 +259,6 @@ pub struct StandInSound {
 
 #[derive(Clone, Copy)]
 struct CymbalCircuit {
-    wiring: &'static [u8; 15],
     /// R432 (crash) / R439 (ride) into the anti-log converter.
     envelope_ohms: f64,
 }
@@ -275,8 +266,8 @@ struct CymbalCircuit {
 const HIHAT_STAND_IN: StandInSound = StandInSound { highpass_hz: 7000.0, noise_mix: 0.3, cymbal: CRASH };
 pub const CRASH_STAND_IN: StandInSound = StandInSound { highpass_hz: 4000.0, noise_mix: 0.4, cymbal: CRASH };
 pub const RIDE_STAND_IN: StandInSound = StandInSound { highpass_hz: 6500.0, noise_mix: 0.15, cymbal: RIDE };
-const CRASH: CymbalCircuit = CymbalCircuit { wiring: &HIHAT_CRASH_ADDRESS, envelope_ohms: 270e3 };
-const RIDE: CymbalCircuit = CymbalCircuit { wiring: &RIDE_ADDRESS, envelope_ohms: 470e3 };
+const CRASH: CymbalCircuit = CymbalCircuit { envelope_ohms: 270e3 };
+const RIDE: CymbalCircuit = CymbalCircuit { envelope_ohms: 470e3 };
 /// Six detuned square waves, the classic analog metallic source (not the 909's ROM sound).
 const SQUARE_HZ: [f64; 6] = [205.3, 304.4, 369.6, 522.7, 540.0, 800.0];
 
@@ -444,7 +435,7 @@ impl HiHat {
     pub fn new(sample_rate: f64, rom: Option<Vec<u8>>) -> Self {
         let rom_hz = hihat_rom_hz();
         Self {
-            rom: Playback::new(rom, &HIHAT_CRASH_ADDRESS, HIHAT_STAND_IN),
+            rom: Playback::new(rom, HIHAT_STAND_IN),
             rom_hz,
             step: rom_hz / sample_rate,
             h: 1.0 / sample_rate,
@@ -531,7 +522,7 @@ pub struct Cymbal {
 impl Cymbal {
     pub fn new(sample_rate: f64, rom: Option<Vec<u8>>, stand_in: StandInSound) -> Self {
         Self {
-            rom: Playback::new(rom, stand_in.cymbal.wiring, stand_in),
+            rom: Playback::new(rom, stand_in),
             circuit: stand_in.cymbal,
             sample_rate,
             rom_hz: cymbal_rom_hz(0.5),
@@ -584,25 +575,17 @@ mod tests {
     }
 
     #[test]
-    fn counter_bits_reach_the_rom_through_the_drawn_wiring() {
-        assert_eq!(chip_address(1 << 2, &HIHAT_CRASH_ADDRESS), 1 << 11);
-        assert_eq!(chip_address(0x6000, &HIHAT_CRASH_ADDRESS), 0x6000);
-        assert_eq!(chip_address(1, &RIDE_ADDRESS), 1 << 2);
-        assert_eq!(chip_address(1 << 9, &RIDE_ADDRESS), 1 << 13);
-    }
-
-    #[test]
-    fn data_bit_d2_is_the_dac_msb_and_d5_the_lsb() {
-        assert_eq!(dac_code(1 << 2), 32);
-        assert_eq!(dac_code(1 << 5), 1);
-        assert_eq!(dac_code(0x3F), 63);
+    fn data_bits_d2_to_d7_are_the_dac_code_in_straight_binary() {
+        assert_eq!(dac_code(1 << 2), 1);
+        assert_eq!(dac_code(1 << 7), 32);
+        assert_eq!(dac_code(0xFC), 63);
     }
 
     #[test]
     fn closed_hihat_plays_counter_0x6000_up_and_stops_after_0x2000_clocks() {
         let mut rom = vec![0u8; ROM_SIZE];
-        rom[chip_address(0x6000, &HIHAT_CRASH_ADDRESS)] = 0x3F;
-        let mut playback = Playback::new(Some(rom), &HIHAT_CRASH_ADDRESS, HIHAT_STAND_IN);
+        rom[0x6000] = 0xFC;
+        let mut playback = Playback::new(Some(rom), HIHAT_STAND_IN);
 
         playback.start(0x6000, 0x2000);
         let first = playback.next(1.0, 35e3, 7.5);

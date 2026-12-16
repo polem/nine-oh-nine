@@ -41,12 +41,12 @@ HN61256P pinout (Hitachi IC Memories Data Book 1985, p.226): A0–A14 = pins 10,
 
 - **Hi-hat**: IC72a NAND of c13 and (c14 OR CLOSED) is RUN/STOP, which also drives CS. OPEN plays counter 0x0000–0x5FFF and stops at 0x6000; CLOSED forces c13 = c14 = 1 and stops at counter 0x2000, i.e. counter values 0x6000–0x7FFF. This is the p.5 address table, in counter bits.
 - **Crash, ride**: c15 is CS and, inverted (IC59d / IC57a), RUN. Each plays the whole ROM, 32768 samples, and stops at counter 0x8000.
-- The wiring scrambles the address: a dump read in chip order (an EPROM reader with the HN61256 pinout) is played as `data[chip_address(counter)]`. `Roms::load` expects such dumps.
+- **Superseded by real dumps.** Dumps of C42/C43/C44 (32 KiB each, as named in MAME sets) play coherently only when read in plain address order: the crash and ride envelopes decay over the 32 KiB and the closed hat restarts at 0x6000 (RMS per 2048 samples, hi-hat: 8.7 … 1.6, then 11.7, 9.5, 2.4, 0.5). Read through the table above they stay flat. So whatever the pin reading, counter bit k reaches the sample's address bit k; the table above is a misreading (the pinout used to read the drawing does not match how the dumps index the samples). `Roms::load` plays `data[counter]`.
 
 ## 6-bit DAC (2)
 - Latch IC68 / IC63 / IC53 (40174, +5 V). ROM D0–D5 (pins 11, 12, 13, 15, 16, 17) go to latch inputs 14, 13, 11, 6, 4, 3, whose outputs 15, 12, 10, 7, 5, 2 feed rows 5, 3, 1, 2, 4, 6 of RA9 / RA10 / RA12 (RM0621). Same for all three voices.
 - RM0621 legend (p.11, grid A-B/2-3): R = 5k, rows R, 2R, 4R, 8R, 16R, 32R from the top. The accent DACs confirm that drawn row order is weight order: the CPU bus bits D6…D1 reach rows R…32R in order (CN1, IC2–IC9).
-- So the data bits are scrambled too: **ROM D0–D5 weigh 2, 8, 32, 16, 4, 1**. DAC output = 5 V · code/63 behind 5k/1.96875 = 2.54 kΩ (ACCENT_DAC_OHMS); the 4174 output resistance is not modelled.
+- **Superseded by real dumps.** In the dumps the samples occupy D2–D7 (D0/D1 are always 0 on the crash and ride). Straight binary (D2 = LSB … D7 = MSB) is the smoothest decoding of the crash among all 720 bit orders (normalised step energy 0.71, vs 0.94 for the 2, 8, 32, 16, 4, 1 reading above); the hats and ride are too noise-like for that test and are decoded the same way, the latch wiring being the same for all three. DAC output = 5 V · code/63 behind 5k/1.96875 = 2.54 kΩ (ACCENT_DAC_OHMS); the 4174 output resistance is not modelled.
 - RA9 → C157 10µ → R482 22 Ω to ground (crash: C127, R431 22; ride: C128, R438 22): the 22 Ω keeps the VCA transistor's Vce within ±21 mV.
 
 ## Envelopes, anti-log converter and VCA (3)
@@ -95,7 +95,7 @@ Not included and never downloaded. Put your own 32 KiB dumps, read in chip addre
 ## Still uncertain
 - 4011UB threshold, drive and delays move the clock: the ideal model gives 76 kHz where p.5 says about 60 kHz. The clocks are calibrated on one measured read rate rather than on a gate model; the same ratio for the cymbal astables is an assumption.
 - Polarity of Q84's and Q85's arrows is not legible; 2SA798 is a PNP pair by its JIS prefix, and only that reading gives a working loop with the +5 V reference.
-- The data-bit weights rest on the RM0621 row order (confirmed on the accent DACs, not on the ROM DACs themselves).
+- The data-bit order is settled on the crash dump only (see above); hats and ride follow by the shared latch wiring.
 - βR of the VCA transistor, and the M5218's gain-bandwidth, scale the whole voice level.
 - The 4174 outputs' resistance (~455 Ω) would make the DAC weights slightly non-binary; not modelled.
 - Lemus (`model.md`, AGPL, cross-check only) also models the cymbal clocks as 4011UB astables and reports crash/ride t−20 of 690/555 ms at TUNE 0.5, consistent with the clocks below.

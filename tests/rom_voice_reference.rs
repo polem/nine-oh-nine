@@ -1,7 +1,6 @@
 //! Reference values come from `spice/hihat.cir` and `spice/cymbal.cir` (ngspice-47), measured from the
 //! hit. Both sides play a 3 kHz test tone quantised to the 6-bit DAC, one code per ROM clock; here it
-//! is written into ROM images through the wiring read from p.11, so a mismatch in the address or data
-//! scrambling shows up as a broken tone.
+//! is written into ROM images in counter order, data in D2..D7, as the real dumps are laid out.
 
 use std::f64::consts::PI;
 
@@ -9,35 +8,31 @@ use tr909::Voice;
 use tr909::rom_voice::{CRASH_STAND_IN, Cymbal, HiHat, RIDE_STAND_IN};
 
 const SR: f64 = 48_000.0;
-const HIHAT_CRASH_ADDRESS: [u8; 15] = [0, 1, 11, 10, 12, 9, 3, 4, 2, 5, 6, 8, 7, 14, 13];
-const RIDE_ADDRESS: [u8; 15] = [2, 11, 1, 0, 10, 3, 4, 12, 8, 13, 9, 6, 5, 7, 14];
-const DATA_WEIGHTS: [u8; 6] = [2, 8, 32, 16, 4, 1];
 
 /// The netlists' tone: sample `n` of a 3 kHz sine at their ROM clock.
 fn tone_code(n: usize, rom_hz: f64) -> u8 {
     (32.5 + 31.0 * (2.0 * PI * 3000.0 * n as f64 / rom_hz).sin()).floor() as u8
 }
 
-fn write(rom: &mut [u8], counter: usize, wiring: &[u8; 15], code: u8) {
-    let address: usize = (0..15).filter(|&bit| counter >> bit & 1 == 1).map(|bit| 1 << wiring[bit]).sum();
-    rom[address] = (0..6).filter(|&bit| code & DATA_WEIGHTS[bit] != 0).map(|bit| 1 << bit).sum();
+fn write(rom: &mut [u8], counter: usize, code: u8) {
+    rom[counter] = code << 2;
 }
 
 fn hihat_rom() -> Vec<u8> {
     let mut rom = vec![0; 32 * 1024];
     for n in 0..0x6000 {
-        write(&mut rom, n, &HIHAT_CRASH_ADDRESS, tone_code(n, 30_540.0));
+        write(&mut rom, n, tone_code(n, 30_540.0));
     }
     for n in 0..0x2000 {
-        write(&mut rom, n | 0x6000, &HIHAT_CRASH_ADDRESS, tone_code(n, 30_540.0));
+        write(&mut rom, n | 0x6000, tone_code(n, 30_540.0));
     }
     rom
 }
 
-fn cymbal_rom(wiring: &[u8; 15]) -> Vec<u8> {
+fn cymbal_rom() -> Vec<u8> {
     let mut rom = vec![0; 32 * 1024];
     for n in 0..0x8000 {
-        write(&mut rom, n, wiring, tone_code(n, 32_319.0));
+        write(&mut rom, n, tone_code(n, 32_319.0));
     }
     rom
 }
@@ -95,7 +90,7 @@ fn hihat_accent_sets_the_gain_like_the_reference() {
 /// (1014 ms). What is left after it is the VCA's base-current offset leaving through C132.
 #[test]
 fn crash_envelope_follows_the_reference() {
-    let hit = render(&mut Cymbal::new(SR, Some(cymbal_rom(&HIHAT_CRASH_ADDRESS)), CRASH_STAND_IN), 0, 5.0, 1.2);
+    let hit = render(&mut Cymbal::new(SR, Some(cymbal_rom()), CRASH_STAND_IN), 0, 5.0, 1.2);
 
     assert_close(rms(&hit, 0.5, 5.0), CRASH[0], 0.03);
     assert_close(rms(&hit, 5.0, 49.0), CRASH[1], 0.03);
@@ -106,10 +101,10 @@ fn crash_envelope_follows_the_reference() {
     assert_close(rms(&hit, 1050.0, 1150.0), CRASH[6], 0.05);
 }
 
-/// The ride's envelope current is 470k- rather than 270k-limited, and its ROM wiring differs.
+/// The ride's envelope current is 470k- rather than 270k-limited.
 #[test]
 fn ride_envelope_follows_the_reference() {
-    let hit = render(&mut Cymbal::new(SR, Some(cymbal_rom(&RIDE_ADDRESS)), RIDE_STAND_IN), 0, 5.0, 0.8);
+    let hit = render(&mut Cymbal::new(SR, Some(cymbal_rom()), RIDE_STAND_IN), 0, 5.0, 0.8);
 
     assert_close(rms(&hit, 0.5, 5.0), RIDE[0], 0.03);
     assert_close(rms(&hit, 49.0, 199.0), RIDE[2], 0.03);
@@ -118,7 +113,7 @@ fn ride_envelope_follows_the_reference() {
 
 #[test]
 fn crash_accent_sets_the_gain_like_the_reference() {
-    let hit = render(&mut Cymbal::new(SR, Some(cymbal_rom(&HIHAT_CRASH_ADDRESS)), CRASH_STAND_IN), 0, 2.5, 0.2);
+    let hit = render(&mut Cymbal::new(SR, Some(cymbal_rom()), CRASH_STAND_IN), 0, 2.5, 0.2);
 
     assert_close(rms(&hit, 0.5, 5.0), HALF_ACCENT_CRASH[0], 0.04);
     assert_close(rms(&hit, 49.0, 199.0), HALF_ACCENT_CRASH[1], 0.04);
