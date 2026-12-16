@@ -144,3 +144,6 @@ at 10/20/40/60/90/130/180 ms (dominant partial of an averaged hit). ngspice give
   - A ±14.2 V comparator swing instead of ±13.5 V lowers the floor by 5 % (52.9 Hz) but 10/20/40 ms by 10/10/7 %.
     That moves the sweep more than the floor, which is the wrong shape. It is also an op-amp parameter, not a
     schematic fact.
+
+## Floor: printed values kept (review decision)
+Two recordings and two published units all sit below the model's 55.6 Hz floor (49–52.7 Hz). The printed values stay. Unlike the snare's C69 (+3 %, which moves the VCOs into a distinct 3:2-lock regime), the floor is a continuous value: any point from 49 to 56 Hz is "in tolerance", so picking one calibrates to a unit. A static offset would also fix the wrong gap: recording 1 already agrees with the model at 60–90 ms (55 Hz) and only reaches 49 Hz by 180 ms through a slow mechanism the schematic does not show. If a per-unit trim is ever wanted, R27 is the part: it scales only the bias current, so R27 +5 % gives ≈ 52.9 Hz while moving the early sweep by ≈ 2 % (estimate). C14 would scale every point of the sweep.
