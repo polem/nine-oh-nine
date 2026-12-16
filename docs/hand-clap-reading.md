@@ -1,54 +1,101 @@
-# Hand clap schematic reading — open points
+# Hand clap schematic reading
 
-Source: TR-909 service notes (Jun 15 1984), page 11, grid H–J / 11–16. Neither p.6 nor p.7 describes the hand clap.
+Source: TR-909 service notes (Jun 15 1984), page 11, grid H–J / 11–16, read on the 400 dpi scan. Every value in the block is legible. Neither p.6 nor the p.7 change table mentions the hand clap or TM. Page 9 has Roland's oscillogram of the clap (500 mV/div, 10 ms/div, MULTI OUT, knobs centred): four bursts at roughly even spacing, the fourth opening the long tail.
 
-## Read
-- **Trigger front end:**
-  - IC26a buffers ACC with gain 1 + R212/R206 = 3.1. R496 100k is surface-mounted up to SN 371499.
-  - Q33 is driven from TRIG through R215 22k, with R216 10k to ground. It pulls Q36's base (R211 10k, R210 22k) low.
-  - Q36 then switches the accent level onto the R213/R214 22k divider.
-- **Band-pass IC26b:** multiple feedback. NOISE → R208 47k → a node with R209 10k to ground. C42 4.7n goes from that node to the inverting input, C43 4.7n to the output, and R207 150k from the output back to the inverting input. Closed form: 963 Hz, Q 2.1, gain −1.6.
-- **Clap path:**
-  - IC26b → C56 0.022µ → R202 39k → BA662A (IC30) pin 2. R201 1k goes to ground, and R236 1k sits on the other input.
-  - The output (pin 6) is loaded by R237 82k and coupled by C58 1n into the summing node of the output op-amp.
-  - The Iabc input (pin 9) comes from a collector of the Q38 pair. Q38's tail is R235 15k. One base is fed from ENV1 through Q40/R224 470k/R238 15k; the other comes from the TM 10k(B) trimmer through R494 47k, with R230 2.2k.
-- **Reverb path:**
-  - IC26b → C55 0.47µ → R204 1k → C57 0.47µ to ground → R205 3.3k → R203 47 Ω, which is Q37's emitter node.
-  - The Q37 base is fed by D32 → C59 0.1µ → R233 470k → C61 0.1µ (D33 to ground) → R234 470k.
-  - Q37's collector goes into the summing node.
-- **Output:** LEVEL is VR20 50k(B), the feedback of the summing op-amp. Its reference number is unreadable ("IC2?a").
+Second reading: Lemus ro-drums-909-v0.2.14 `hc.cir`. It was used only to cross-check connections and values; every adopted fact was checked against the scan.
+
+## Now read
+- **Accent buffer IC26a:** ACC (the accent DAC shared with the rim shot) → + input. R206 4.7k to ground, R212 10k feedback, and R496 100k from the − input to −15 V (an arrow stub; the "SN UP to 371499 SURFACE MOUNTED" note points at R496, so it is on every unit, mounted on the foil side early on). Output = ACC·(1 + R212/R206 + R212/R496) + 15·R212/R496 = 3.23·ACC + 1.5 V, clipped at the rail from DAC code 47 up.
+- **Trigger gate:** TRIG → R215 22k (R216 10k to ground) → Q35. Q35's collector pulls Q36's base through R210 22k; R211 10k from base to emitter. Q36 (PNP) has its emitter on IC26a's output. Its collector feeds R213 22k → node n4 (R218 22k to −15 V) and, by the long trace down the left edge, D52's anode.
+- **IC29 AN6912** (LM339 pinout: pin 3 to ground, pin 12 to −15 V; open-collector outputs):
+  - Ladder R219, R217, R214 4.7k from ground to −15 V: −5 V (m5) and −10 V (m10).
+  - **a** (4 −, 5 +, out 2): − on n4, + on m10. Output to R229 1M and C62 0.027µ, both to ground (the dashed box only groups them).
+  - **b** (8 −, 9 +, out 14): − on m5, + on C62. Output to R227 2.7k → p (R228 5.6k to ground) and to C64 0.001.
+  - **c** (6 −, 7 +, out 1): − on b's output, + on m5. Output to R220 82k (to ground) and D54's anode; D54's cathode is ENV1 (C65 0.47µ/50 to ground).
+  - **d** (10 −, 11 +, out 13): − on p, + on dp (R225 1M from ENV1). C63 220p from the output to dp.
+  - d's output, C63, R222 10k (to ground), R226 68k and R221 18k meet at Q40's base; R221's other end is d's output too (see the decision below).
+  - C64's other end: R226, and D55 (anode on the −15 V arrow).
+  - Q40: emitter on −15 V, collector through R223 330 Ω to ENV1. R224 470k leaves from the collector node to Q38's left base (R238 15k to ground).
+- **Q38** (dual PNP in a dashed outline, no type printed: "All PNP 2SA1115-F" applies): emitters through R235 15k from IC26a's output. Left collector → IC30 (BA662A) pin 1. Right collector to −15 V. Right base: R230 2.2k to ground and R494 47k to TM 10k(B), whose ends go to ground and −15 V.
+- **IC30 BA662A:** − (pin 2) from IC26b through C56 0.022µ / R202 39k, R201 1k to ground; + (pin 3) R236 1k to ground. Pins 4 and 7 to ground, pin 9 to the +15 V arrow, pin 5 to −15 V, pin 8 NC. Output pin 6: R237 82k to ground and C58 0.001 to IC28a's − input.
+- **Band-pass IC26b:** multiple feedback. NOISE → R208 47k → node with R209 10k to ground; C42 4.7n to the − input, C43 4.7n to the output, R207 150k output to − input. 963 Hz, Q 2.1, gain −1.6.
+- **Reverb path:** IC26b → C55 0.47µ/50 → R204 1k → C57 0.47µ/50 to ground → R205 3.3k → Q37's collector (R203 47 Ω to ground). **Q37 (S)'s emitter is on IC28a's virtual ground** (the arrow is on that side; the previous model had it reversed). Base: D52 → C59 0.1µ → R233 470k → C61 0.1µ (D53 to ground; also surface-mounted up to SN 371499) → R234 470k.
+- **Output IC28a:** LEVEL VR20 50k(B) as its feedback.
+- **ADJUSTMENT** (the boxed note in the block): "LEVEL: Center, MULTI OUT, TM", a drawn clap envelope of four teeth, "2Vp-p".
+
+## Decided against the drawing: R221 in series with Q40's base
+The drawing joins d's output (pin 13) straight to the Q40 base line, so R221 18k is shorted. Both readings were run in ngspice (code 10, `r221=1m` for the drawing); both reset ENV1 four times in the window, so the count does not decide. What does:
+- **Gap pattern.** As drawn, d's output only swings from −15 V to Q40's base clamp (−14.35 V), so C63's kick is 0.65 V and Q40 stays on 84 µs: ENV1 is reset only to −12.1 V after the first tooth, and the resets come at 0, 12.2, 19.0, 25.9 ms, one long gap then short ones (1.8:1, whatever C65 is). With R221 in series, d's output swings to −5 V, C63 holds Q40 on 300 µs, ENV1 is reset to −14.2 V each time and the in-window gaps are equal (12.97, 12.62 ms). Only that can give the even ~10.7 ms spacing of the p.9 oscillogram and Lemus's units.
+- **Burst length.** As drawn, I_ABC's half-width after each later reset is 0.09 ms (ENV1/32 ends 66 mV further from TM's side, about 12× less current): clicks. In series it is about 0.5 ms, with a few ms of decay, as the p.9 bursts.
+- **Tail.** As drawn, d is sinking at the window's end and holds Q40's base at −15 V, so C64/R226 cannot fire it. In series C64 fires the last tooth at the window's end, and ENV1's slow recovery from it opens the tail, as on p.9 and in the drawn ADJUSTMENT envelope.
+
+The model uses R221 in series: the TR-808's topology, and Lemus's reading of a clone board. The reset transistor is labelled Q40 on this page; later boards call it Q86 (Lemus).
+
+## The generator as modelled
+- TRIG lifts n4 above −10 V, a sinks and empties C62; when TRIG ends C62 recharges through R229 1M, and b sinks while C62 is below −5 V: a window of 2 ms + 27 ms·ln 3 = 31.7 ms.
+- In the window b pulls p to −10.1 V and c lets R220/D54 charge ENV1 towards ground (τ = 38.5 ms). Each time ENV1 passes p, d releases, Q40 slams ENV1 down through R223 to −14.2 V, and C63 holds it 300 µs.
+- At the window's end b releases: C64 kicks Q40 once more, and c stops the charging, so ENV1 recovers only through R223/R224/R238 (τ ≈ 230 ms).
+- Q38 compares ENV1/32 (R224/R238) with TM's −0.47 V: I_ABC peaks while Q40 is on (110 µA at code 10), then falls by e for every 26 mV ENV1/32 rises.
+- **Teeth (ngspice, code 10): 0, 12.97, 25.59, 31.69 ms**, gaps 13.0 / 12.6 / 6.1 ms. The window (31.7 ms) is right, but the printed C65 makes the period too long, so the last tooth comes only 6.1 ms after the third. The p.9 oscillogram and Lemus's units (0.5/10.8/22.6/32.4 ms) are evenly spaced at about 10.7 ms; that needs C65 about 0.39µ (−17 %, within an electrolytic's tolerance; Lemus fits −17 %). The model keeps the printed 0.47µ: the scan wins.
+
+## TM
+The ADJUSTMENT was done on `spice/hand_clap.cir`: LEVEL 0.5, accent code 10 (the note gives none; 10 is an unaccented step), NOISE as `trrandom(1 3.333u 0 13 7.5)` (`nrand=1`), peak-to-peak of IC28a's output over 400 ms from the hit, three seeds (`.options seed=1..3`), no jack-board load (a plug in MULTI OUT opens the normal contact).
+
+| TM | Vp-p, seeds 1 / 2 / 3 | mean |
+|---|---|---|
+| 0.20 | 0.63 / 0.43 / 0.46 | 0.50 V |
+| 0.255 | 1.86 / 1.28 / 1.43 | 1.52 V |
+| **0.275** | 2.45 / 1.73 / 1.98 | **2.05 V** |
+| 0.31 | 3.55 / 2.82 / 3.10 | 3.15 V |
+
+**TM = 0.275** of its travel from the −15 V end is the default (`.param tm`, `TM` in Rust). Lemus reads the same note as 0.255 on its netlist and fits 0.30 to a recorded unit. A noise realisation moves Vp-p by ±20 %, so the setting is good to about ±0.01. At 0.275, TM's wiper sits at −10.9 V and Q38's right base at −0.47 V.
+
+## Stubbed
+None. The nearest to a stub is the BA662A's I_ABC pin held at a fixed 1.2 V above −15 V (below).
 
 ## Inferred, not read
-- **The BA662A (vari-conductance amplifier) is modelled by its function, as an OTA:** Iout = Iabc·tanh(Vin/2VT). The R202/R201 1/40 attenuator in front of it fits that reading.
-- **D32 is fed from Q36's collector.** The trace runs down the left edge of the block. The pulse feeding D32 must go positive during TRIG, otherwise the reverb envelope never charges.
-- **C57 is read as 0.47µ, an electrolytic marked 50 V.** That makes R204/C57 a ~340 Hz low-pass on the reverb path, which gives a darker tail.
-- **The summing op-amp, IC26a and IC26b are modelled as M5218s.**
+- **BA662A as a bipolar OTA:** I_out = I_ABC·tanh((V+ − V−)/2VT), its I_ABC input (pin 1) held 1.2 V above −15 V (as a CA3080's). The R202/R201 1/40 attenuator in front of it fits that reading.
+- **AN6912 comparators** as ideal open collectors, 100 Ω to −15 V when sinking (ngspice `SW`, the Rust model the same conductance), switching on their inputs' sign with no offset.
+- **Rest state:** outside the window p = 0 V and ENV1 relaxes towards 0 V, so d sits on its threshold. In ngspice D54's reverse leakage holds ENV1 at −1.2 mV and d stays sinking; the Rust model starts ENV1 at −1 mV. On a real board the AN6912's input offset and bias currents decide it.
+- **Q38 as two matched 2SA1115s** (the page's default PNP; no type is printed at Q38). The parts list (p.2) has one dual PNP, the 2SA798-G, also labelled on the hi-hat, so Q38 is probably one; Lemus uses it. Only the base currents and the Early effect differ.
+- **Op-amps as M5218s** (rail clamp ±13.5 V).
+- **The accent DAC** is an ideal 5 V·code/63 source behind 2.54 kΩ; IC26a's + input draws no current.
+- **The multi-jack board's load is left out:** the adjustment is made with a plug in MULTI OUT, which opens the normal contact.
 
-## Stubbed (not yet traced)
-- **The multi-hit generator is replaced by a behavioural Iabc for the BA662A:** 3 hits, 10 ms apart, each decaying with a 3 ms time constant, 50 µA peak (`HITS`, `HIT_GAP_SECONDS`, `HIT_DECAY_SECONDS`, `IABC_PEAK`). The stub covers:
-  - IC29 (AN6912) a–d, with C62 0.027µ, R229 1M (dashed box), the R219/R217/R218 4.7k ladder, R220 82k, D34, C65 0.47µ (ENV1) and R225 1M;
-  - R227 2.7k, R228 5.6k, C63 220p, C64 1n, R226 68k, D35, R221 18k, R222 and Q40/R223 330 Ω;
-  - the Q38 pair.
+## Lemus cross-check (ro-drums-909-v0.2.14 `hc.cir`)
 
-  **None of the stub's numbers is traced.**
-  - The AN6912's pin numbers match the LM339 quad comparator: outputs 1/2/13/14, pin 3 Vcc, pin 12 ground.
-  - However, pin 3 and the top of R219 carry the glyph that marks ground elsewhere (R209, R397). The bottoms of R214 and R218 and the anode of D35 end in the arrow stubs that BD used for rails.
-  - Both readings fail:
-    - The comparators running between 0 V and a negative rail contradicts the positive-going D32 charge.
-    - Running between 0 V and +15 V leaves the Q40/C65 loop without an oscillation.
-  - C62 with R229 1M (about 27 ms) is probably the gate that limits the hit count. Taking the ladder as dividing 15 V by thirds, the gate lasts about 30 ms, which fits three hits 10 ms apart.
-  - `IABC_PEAK` is chosen to keep the BA662A output linear (about ±2 V on R237). The real value depends on how Q38 steers R235's tail current, which is about 1 mA if R235 returns to +15 V.
-- **Trigger front end (IC26a, Q33, Q36):** replaced by a `vacc` pulse at Q36's collector during TRIG (`accent_volts` in Rust, default 10 V), the same accent stub as BD.
-- **NOISE:** the shared LFSR in Rust. The netlist uses a deterministic 7.5 V DC plus a 1 V test sine at 960 Hz that starts at the hit (`ntest`). A commented `trrandom` line is the random alternative. All the references come from the sine run, so the envelopes can be compared sample by sample.
+| Item | Scan | Lemus | Model |
+|---|---|---|---|
+| IC26a gain and R496 to −15 V (+1.5 V) | read | same | adopted |
+| Q35/Q36 gate, D52 from Q36's collector | read | same | adopted (replaces the `vacc` stub) |
+| R213/R218 22k divider to comparator a | read (old notes had R213/R214) | same | adopted |
+| Ladder R219/R217/R214 4.7k | read (old notes had R218 in it) | same | adopted |
+| Comparator pins and polarities a–d | read | same | adopted |
+| R221 | shorted by a wire | in series (808, clone board) | in series, from p.9 |
+| D55 anode on −15 V | read | same | adopted |
+| R224 from Q40's collector, not ENV1 | read | same | adopted |
+| R235 from IC26a's output | read | same | adopted: accent scales I_ABC |
+| Q38 type | none printed (2SA1115 default; 2SA798-G the parts list's only dual) | 2SA798 | 2SA1115 |
+| Q37 emitter on the virtual ground | read (arrow) | same | adopted |
+| Q37 reverse beta | — | BR 6.5, fitted | BR 6 |
+| BA662A I_ABC pin | pin 1 | `ota rs=450` model | tanh OTA, no input resistance |
+| C65, C57 | 0.47µ printed | −17 %, −19 % fitted to units | printed |
+| TM | ADJUSTMENT note | 0.255 from the note, 0.30 fitted to a unit | 0.275, the note done on this netlist |
+| Latch output resistance, jack board | — | 600 Ω, modelled | left out |
 
 ## Rust model versus ngspice
-- **D32 charging C59 uses the exact solution of the ideal diode-into-capacitor equation.** D33 is left out because C61 never goes negative.
-- **Q37's emitter sees the R205/R203 Thevenin of C57's voltage.** Q37's own load on C57 is ignored, as BD does for Q12/Q6.
-- **The band-pass centre cannot be measured at the output on its own.** The clap path adds C58's ~1.9 kHz high-pass and the reverb path the ~340 Hz low-pass. The test therefore compares the response of the first hit at 480, 960 and 1920 Hz.
+- **The generator runs at 8 substeps per sample** (2.6 µs at 48 kHz). Comparators switch on the previous substep's inputs; C62 is updated exactly, the other capacitors by forward Euler.
+- **Q40 is a fixed-VBE switch**: off until its base Thevenin passes −15 V + 0.65 V, then its base is clamped there and its collector takes min(β·I_B, what R223 can pass), saturating at 50 mV.
+- **D55 is an ideal 0.6 V clamp**; D54 uses the exponential diode in series with R220. D54's reverse leakage is left out.
+- **Q38's two bases are solved with their base currents** through the R224/R238 and R494/R230 Thevenins, with the Early effect on the collectors, once per sample from the substeps' mean Q40 collector voltage.
+- **Q36 is a switch:** on during TRIG if R210 can pull its base current past R211's (false below DAC code 3); D52 then charges C59 from IC26a's output minus 50 mV, as before.
+- **Q37's load on C57 is ignored**, as BD does for Q12/Q6.
 
 | test sine 960 Hz, LEVEL 0.5 | ngspice | Rust |
 |---|---|---|
-| RMS 0–2 / 7–9 / 10–12 / 17–19 / 20–22 ms | 0.121 / 0.051 / 0.186 / 0.125 / 0.209 V | 0.121 / 0.052 / 0.191 / 0.125 / 0.215 V |
-| RMS 40–80 / 80–150 / 150–300 ms | 0.163 / 0.116 / 0.053 V | 0.163 / 0.116 / 0.054 V |
-| first hit RMS 0–2 ms at 480 / 1920 Hz | 0.0406 / 0.1045 V | 0.0407 / 0.1043 V |
-| peak with noise | 0.85 V (`trrandom`) | 0.73 V (LFSR) |
+| ENV1 resets / output onsets (code 10) | 0, 12.97, 25.59, 31.69 ms / frames 0, 13.0, 25.5, 31.75 | frames 0, 13.0, 25.5, 31.5 |
+| RMS 0–40 ms, code 10 / 21 / 47 | 0.1611 / 0.2785 / 0.5416 V | 0.1590 / 0.2754 / 0.5381 V |
+| RMS 40–80 / 80–150 / 150–300 ms, code 10 | 0.0811 / 0.0300 / 0.0132 V | 0.0827 / 0.0305 / 0.0134 V |
+| I_ABC peak, code 10 / 21 / 47 | 109 / 176 / 311 µA | — |
+| C59 peak, code 10 / 21 / 47 | 3.65 / 6.47 / 12.92 V | — |
+| Vp-p with noise, code 10 | 2.05 V (trrandom, 3 seeds: 1.73–2.45) | 2.12 V (LFSR after 0.2 / 0.3 / 0.45 s of pre-roll: 2.04–2.24) |
