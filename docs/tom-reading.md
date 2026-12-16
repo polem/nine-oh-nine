@@ -1,7 +1,7 @@
 # Tom schematic reading — open points
 
 Source: TR-909 service notes (Jun 15 1984), p.11 (approximate grid: LOW TOM rows R–P, MID N–K, HIGH J–G, columns 17–26; TOM NOISE rows N–M, columns 13–16)
-and the snare paragraph on p.6. Refs below are the LOW TOM's unless stated.
+and the snare paragraph on p.6; output oscillograms on p.9. Refs below are the LOW TOM's unless stated.
 
 ## Read
 - **One topology, three toms.** Every resistor value matches between LOW, MID and HIGH; only capacitors differ.
@@ -10,17 +10,23 @@ and the snare paragraph on p.6. Refs below are the LOW TOM's unless stated.
   output via R65 1k = VSS. D15/D14 charge C16/C17 from the reset line. Zener D16 RD18JB2 across VDD/VSS.
 - **Three VCOs per tom** (drawing labels VCO1, VCO3, VCO2 left to right), each: comparator (R69 100k feedback, R67 100k
   to ground, triangle in through R63 100k, reset through D13 + R62 10k), R70 100k into two paralleled IC16 inverters,
-  R73 47k integrator, reset transistor Q13 (R72 1M base) with R71 10k across the capacitor.
+  R73 47k integrator, reset transistor Q13 (R72 1M base) in series with R71 10k across the capacitor.
 - **Output paths**: each triangle → 10k (R103 / R105 / R117) → 1SS133 antiparallel pair → 2.2k → 47 Ω node → VCA emitter
-  (Q19 VCO1, Q20 VCO2, Q21 VCO3), collectors into IC18a, LEVEL VR12 50k(B) as feedback. NOISE enters Q21's node via R114 22k.
+  (Q19 VCO1, Q20 VCO2, Q21 VCO3): collector on that node, emitter into IC18a's virtual ground, LEVEL VR12 50k(B) as
+  feedback. NOISE enters Q21's node via R114 22k.
 - **Envelopes**: ENV1 C22 (D24) → Q19 via R107 470k; ENV3 C25 (D25) → Q21 via R110 470k; DECAY hold C21 (D19), drained by
   VR11 500k(B) rheostat + R111 56k, feeds ENV2 C23 through R100 100k; ENV2 → Q20 via R109 220k and → Q19 via R108 220k.
 - **Q18 one-shot**: D17 charges C24 0.01µ from the reset line; C24 drives Q18's base through R101 1M; Q18 with R102 1k
   bridges R103, so VCO1 drives its shaper ~10× harder for ~10 ms after the hit.
 - **Trigger**: TRIG → R93 22k / R94 10k → Q16. Q16 pulls Q15's base (R92 22k, R90 10k) and, through D18, Q17's base
   (R97 100k, R95 100k).
+- **ACCENT buffer**: the accent DAC (2.54k source) into IC18b's non-inverting input; R120 4.7k to ground, R119 10k feedback,
+  R118 220k to −15 V. Gain 1 + R119/R120 + R119/R118, so DAC code 47 (3.73 V) gives 12.52 V. MID R180 and HIGH R383 read 4.7K.
 - **TOM NOISE** (shared): R190 22k / C161 4.7n, Sallen-Key high-pass IC27b (C51, C52 4.7n, R191 10k, R192 220k; ~720 Hz, Q≈2.3),
-  IC27a inverting sum (R194 47k, R193 22k) whose output feeds R114 / R177 / R387.
+  IC27a inverting sum (R193 22k) of a steady path R194 and a burst VCA Q33 (C53 0.047µ, R195 1k, R199 47 on its collector).
+  Its output feeds R114 / R177 / R387. Any tom's TRIG holds Q34 on through D1–D3 (R196 22k, R197 10k), shorting the
+  R198/R200 junction while the gated accent lines charge C54 through D26/D44/D45. After TRIG, C54 runs down through
+  R198 + R200 (100k each) into Q33's base: a noise burst of a few milliseconds on every tom hit.
 
 | | LOW | MID | HIGH |
 |---|---|---|---|
@@ -31,7 +37,7 @@ and the snare paragraph on p.6. Refs below are the LOW TOM's unless stated.
 | ENV1 | C22 0.22µ | C36 0.15µ | C99 0.15µ |
 | ENV3 | C25 0.056µ | C39 0.056µ | C106 0.047µ |
 | DECAY hold | C21 0.68µ | C35 0.47µ | C98 0.47µ |
-| ENV2 | C23 0.68µ | C37 0.47µ | unnumbered 0.47µ (soft) |
+| ENV2 | C23 0.68µ | C37 0.47µ | C100 0.47µ (soft) |
 
 The integrator capacitors keep the same ratios in every tom: VCO1 : VCO2 : VCO3 ≈ 1 : 1.5 : 0.55, and about 1.2× from tom to tom.
 That corroborates the two soft reads.
@@ -47,10 +53,10 @@ That corroborates the two soft reads.
   in the scan, so they were assigned by function:
   - Q15 = **reset line** (+15 V via R91 100 Ω) → D13/D32/D33, D14/D15, R72/R74/R76, D17. ENV4 depth, and so the bend
     depth, scales with this line.
-  - Q17 = **accent line** (ACCENT via R96 100 Ω) → D24, D25, D19. D19's anode wire runs round the DECAY box; it is taken to
+  - Q17 = **accent line** (IC18b via R96 100 Ω) → D24, D25, D19, and D26 into C54. D19's anode wire runs round the DECAY box; it is taken to
     be the accent line.
-- **Reset transistor pins** (Q13, Q14, Q22): unreadable. Collector is taken on the integrator's inverting input. With a positive
-  triangle the transistor then runs in reverse, so in reverse the reset is limited to Br·Ib ≈ 85 µA. The model does the same.
+- **Reset transistor pins** (Q13, Q14, Q22): unreadable. Emitter is taken on the integrator's inverting input, collector through
+  R71 to the triangle. A negative triangle then drives the transistor in reverse, limited to Br·Ib ≈ 85 µA. The model does the same.
 - **Q18 is NPN**, collector on R102, emitter on the shaper node. It is a boost, not the mute that p.6 describes for the snare's Q46.
 - **Op-amps** (IC14, IC15, IC17, IC18, IC19, IC27) are M5218 class, as in BD. The VCA reverse beta (Br = 6) is the same model guess as in BD.
 - **4069UB as a hard switch to VDD/VSS.** The p.6 "voltage-dependent resistor" is read as this: the inverter's output level
@@ -58,43 +64,57 @@ That corroborates the two soft reads.
 
 ## Ambiguous reads
 - **C97** "0.015µ" and **C34** "0.01µ": smudged; both fit the ratio pattern above.
-- **R167** (MID, VCO2 path) reads "22K"; the five matching resistors in the other paths all read 2.2K. **2.2k is used.**
+- **R167** (MID, VCO2 path) reads "22K"; the five matching resistors in the other paths all read 2.2K. **22k is used, as printed**:
+  it quiets MID's VCO2, and MID's ring settles at 118.3 Hz instead of 120.1 Hz with 2.2k.
+- **R120** (LOW accent buffer) **reads 47K**, against 4.7K for MID R180 and HIGH R383. **Open discrepancy; 4.7k is used.**
+  The p.9 oscillograms ("observed at MULTI OUT, all knobs at center") show "LT with accent" as tall as "MT, HT with accent".
+  With 47k the LOW accent line would sit at 5.38 V for code 47 instead of 12.52 V. That is below code 21 with 4.7k (5.97 V),
+  where LOW plays at half its accented RMS (0.66 vs 1.43 V in 10–30 ms), so LT would look about half as tall as MT and HT.
 - **R79** (LOW, VCO2 comparator) is clipped to "100"; read as 100k, like R67 and R85.
-- **TOM NOISE "0.0047"** next to IC27a: placed across R193 (1.5 kHz low-pass). The note "SN 426700-UP 100K" sits next to
-  R194 47k. It probably means R194 becomes 100k from serial 426700, which would halve the noise bleed. 47k is modelled.
-- **D16 / D34 / D72 "RD18JB2"** read as an 18 V zener. VDD − VSS stays under 10 V, so it never conducts.
+- **TOM NOISE late-board notes**: "SN 426700-UP 100K" next to R194 47k and "0.0047" near IC27a are read as the change from
+  serial 426700: R194 100k and C54 0.0047µ (printed 0.0022µ). **The late board is modelled.**
+- **D16 / D34 / D72 "RD18JB2"** read as an 18 V zener. VDD − VSS stays under 10 V, so it never conducts; left out of the netlist.
 
-## Stubbed (not yet traced)
-- **ACCENT level** (IC18b, R118 220k, R119 10k, R120 47k): a DC `vacc` in spice. In Rust, `accent_volts` sits on Q17's line
-  during TRIG, the way BD applies it.
-- **TOM NOISE burst gate** Q33/Q34 (D1–D3, D26, D44, D45, C54 0.0022µ, R196–R200, C53 0.047µ, R195 1k, R199 47) is **off**.
-  Its six diodes are OR-ed from nets not traced, partly from the other toms, and a single `Tom` only sees its own trigger.
-  Only the ungated R194 path remains, so noise sits about 29 dB under the body (~48 mV rms in 3–30 ms).
-  Each `Tom` runs its own copy of the shared filter.
+- **TOM NOISE diodes from the idle toms**: in `spice/tom.cir` one tom is hit and the other two idle, so D2/D3 and D44/D45
+  stay reverse-biased and are left out. `Toms` in Rust holds all three and ORs their TRIG and accent lines.
 
 ## Model vs reference
 - **Comparator slew**: the ngspice op-amp slews at 1 V/µs, so the inverters flip 13.5 µs after a trip point. The model adds
   that delay as an overshoot past the trip point. Without it, pitch ran 0.6–1.6% sharp, and by 15 ms HIGH had drifted out of phase with the reference.
+- **Q17's drive**: its base current through R97 (D18 onto Q16) caps what it can pour into the envelope capacitors, so the
+  accent line ramps for the first few hundred microseconds. Rust solves for that cap each sample.
 - **Q18's base drains into its lower junction**: the shaper node, or VCO1's own negative swing through the base–collector
   junction. Because of the second path, C24 falls below 0 V in both simulators: −2.1 V at 30 ms on HIGH.
 - **Reset line between hits**: in ngspice it floats and drifts to about −5 V through the reset transistors' base–collector junctions.
   Rust treats it as undriven. Every diode on it is reverse-biased either way.
 - **TRIG window**: the output during TRIG (0–2 ms) depends on where the free-running VCOs are when the hit lands, so it is not compared.
-- **Zero crossings**: in the 10–30 ms window MID's output crosses zero at 147 Hz in Rust and 174 Hz in ngspice. The three VCA
-  currents still agree within 2% there. The VCO1 + VCO3 mix hovers near 0 V, so crossing counts in that window do not measure pitch.
 
-Reference numbers (TUNE 0.5, LEVEL 0.5, DECAY 0.5, accent 10 V, NOISE held at 7.5 V):
+Reference numbers (TUNE 0.5, LEVEL 0.5, DECAY 0.5, accent DAC code 47, NOISE held at 7.5 V, 201 ms settle before the hit):
 
 | | ngspice | Rust |
 |---|---|---|
-| VCO1 rest, LOW / MID / HIGH | 91.0 / 111.1 / 133.2 Hz | 91.1 / 111.3 / 133.4 Hz |
-| VCO1 at 10 ms, LOW / MID / HIGH | 114.8 / 142.7 / 168.4 Hz | 115.1 / 143.2 / 168.9 Hz |
-| LOW VCO1 at 40 / 150 ms | 104.4 / 96.3 Hz | 104.7 / 96.6 Hz |
-| Output zero-crossing rate 100–200 ms, LOW / MID / HIGH | 96.8 / 120.1 / 141.1 Hz | 96.9 / 120.3 / 141.3 Hz |
-| LOW rms 10–30 / 30–100 / 100–200 / 200–300 ms | 1.271 / 1.090 / 0.596 / 0.252 V | 1.299 / 1.107 / 0.605 / 0.257 V |
-| MID rms 10–30 / 30–100 / 100–200 ms | 1.438 / 0.922 / 0.347 V | 1.461 / 0.940 / 0.349 V |
-| HIGH rms 10–30 / 30–100 / 100–200 ms | 1.357 / 0.934 / 0.376 V | 1.381 / 0.947 / 0.382 V |
-| LOW, DECAY 0, rms 100–200 / 200–300 ms | 0.292 / 0.063 V | 0.297 / 0.064 V |
+| VCO1 rest, LOW / MID / HIGH | 90.99 / 111.08 / 133.13 Hz | 91.13 / 111.26 / 133.35 Hz |
+| VCO1 at 10 ms, LOW / MID / HIGH | 115.01 / 142.76 / 168.42 Hz | 115.13 / 143.18 / 168.93 Hz |
+| LOW VCO1 at 40 / 150 ms | 104.45 / 96.34 Hz | 104.66 / 96.55 Hz |
+| Output zero-crossing rate 100–200 ms, LOW / MID / HIGH | 96.76 / 118.28 / 140.93 Hz | 96.95 / 118.53 / 141.28 Hz |
+| LOW rms 2–10 / 10–30 / 30–100 / 100–200 ms | 1.701 / 1.432 / 1.249 / 0.690 V | 1.762 / 1.471 / 1.283 / 0.696 V |
+| MID rms 2–10 / 10–30 / 30–100 / 100–200 ms | 1.560 / 1.488 / 0.929 / 0.363 V | 1.601 / 1.521 / 0.947 / 0.367 V |
+| HIGH rms 2–10 / 10–30 / 30–100 / 100–200 ms | 1.571 / 1.510 / 1.045 / 0.450 V | 1.634 / 1.554 / 1.057 / 0.459 V |
+| LOW, DECAY 0, rms 30–100 / 100–200 / 200–300 ms | 0.945 / 0.357 / 0.089 V | 0.970 / 0.360 / 0.090 V |
+| Output peak, LOW / MID / HIGH | 3.09 / 3.07 / 3.36 V | 3.13 / 3.18 / 3.47 V |
+| LOW rms 10–30 ms at code 10 / 21 / 47 | 0.267 / 0.660 / 1.432 V | 0.280 / 0.678 / 1.471 V |
 
-Waveform correlation, Rust against ngspice over 0–100 ms: LOW 0.997, MID 0.996, HIGH 0.989.
-The output peaks at about 2.7–2.9 V at LEVEL 0.5.
+At codes 10 and 21 every window of every tom agrees within 6 %, the model running hot as at code 47.
+
+Waveform correlation, Rust against ngspice, 2–10 / 10–30 / 30–100 ms: MID 1.000 / 0.998 / 0.991, HIGH 0.999 / 0.992 / 0.977,
+LOW 0.960 / 0.959 / 0.916. LOW's Rust waveform leads by 9 samples at 2–10 ms and 27 at 30–100 ms; shifted back it correlates 0.98–0.99.
+
+TOM NOISE burst, LOW, rms of (noise on − noise off) at the output, two ngspice seeds against Rust:
+
+| window | code 10, ngspice | code 10, Rust | code 47, ngspice | code 47, Rust |
+|---|---|---|---|---|
+| 2–4 ms | 0.037 / 0.045 V | 0.037 V | 0.308 / 0.396 V | 0.516 V |
+| 4–6 ms | 0.018 / 0.023 V | 0.019 V | 0.193 / 0.145 V | 0.166 V |
+| 10–30 ms | 0.0074 / 0.0059 V | 0.0070 V | 0.029 / 0.031 V | 0.031 V |
+
+The accented burst runs 30–70 % hot in Rust over its first 2 ms; past 4 ms it is within seed spread.

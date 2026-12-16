@@ -8,7 +8,7 @@ use crate::bass_drum::{BassDrum, Knobs};
 use crate::hand_clap::HandClap;
 use crate::rim_shot::RimShot;
 use crate::snare::Snare;
-use crate::tom::{Tom, TomKind};
+use crate::tom::Toms;
 use crate::noise::NoiseGenerator;
 use crate::rom_voice::{CRASH_STAND_IN, Cymbal, HiHat, RIDE_STAND_IN, Roms};
 use crate::voice::Voice;
@@ -173,9 +173,9 @@ pub fn voices(sample_rate: f64, roms: Roms) -> Vec<Box<dyn Voice>> {
     vec![
         Box::new(BassDrum::new(sample_rate, Knobs::default())),
         Box::new(Snare::new(sample_rate)),
-        Box::new(Tom::new(sample_rate, TomKind::Low)),
-        Box::new(Tom::new(sample_rate, TomKind::Mid)),
-        Box::new(Tom::new(sample_rate, TomKind::High)),
+        Box::new(Toms::new(sample_rate)),
+        Box::new(Toms::new(sample_rate)),
+        Box::new(Toms::new(sample_rate)),
         Box::new(RimShot::new(sample_rate)),
         Box::new(HandClap::new(sample_rate)),
         Box::new(HiHat::new(sample_rate, roms.hihat)),
