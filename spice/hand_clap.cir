@@ -2,10 +2,10 @@
 * Every part and value read from the scan; see ../docs/hand-clap-reading.md for the one deviation
 * from the drawing (R221 in series with Q40's base) and the inferences.
 
-.param code=10      ; accent DAC code 0..63 (10 normal, 21/47 accented)
+.param code=10      ; accent DAC code 0..63 (the clap gets 21 to 47 from the firmware; 10 for the tooth references)
 .param ttrig=2m     ; TRIG width, 2 ms (latch IC10, p.5)
 .param level=0.5    ; VR20 50k(B) LEVEL position 0..1
-.param tm=0.275     ; TM 10k(B) wiper, 0 at the -15 V end, 1 at ground: the p.11 ADJUSTMENT done on this netlist
+.param tm=0.232     ; TM 10k(B) wiper, 0 at the -15 V end, 1 at ground: the p.11 ADJUSTMENT done on this netlist at code 21
 .param nrand=0      ; 1: NOISE is trrandom (seeded by .options seed); 0: 7.5 V plus a test sine from the hit (the references)
 .param ntest=1 ftest=960
 .param r221=18k     ; in series with Q40's base (the drawing shorts it: set 1m to simulate the drawing)

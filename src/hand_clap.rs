@@ -22,8 +22,8 @@ const TRIG_SECONDS: f64 = 2e-3;
 const SUBSTEPS: usize = 8;
 
 /// TM 10k(B) wiper, 0 at the −15 V end: the p.11 ADJUSTMENT (LEVEL at centre, 2 Vp-p at MULTI OUT)
-/// done on `spice/hand_clap.cir`.
-const TM: f64 = 0.275;
+/// done on `spice/hand_clap.cir` at accent code 21, the lowest the firmware gives the clap.
+const TM: f64 = 0.232;
 
 // Accent buffer IC26a and trigger gate Q35/Q36
 const R206: f64 = 4.7e3;
