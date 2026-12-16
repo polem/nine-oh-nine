@@ -244,7 +244,7 @@ impl Machine {
         let accent = self.accent_volts(self.shared.accent(self.step));
         for (index, track) in TRACKS.iter().enumerate() {
             if self.shared.step(index, self.step) {
-                trigger(&mut self.voices, track, accent);
+                self.voices[track.voice].trigger(track.variant, accent);
             }
         }
         self.shared.playhead.store(self.step as u8, Ordering::Relaxed);
@@ -256,7 +256,7 @@ impl Machine {
         let accent = self.accent_volts(false);
         for (index, track) in TRACKS.iter().enumerate() {
             if hits & (1 << index) != 0 {
-                trigger(&mut self.voices, track, accent);
+                self.voices[track.voice].trigger(track.variant, accent);
             }
         }
     }
@@ -283,21 +283,6 @@ impl Machine {
             }
         }
     }
-}
-
-/// Voices still modelled with the old accent input (accent buffer volts, 6 V normal, 6–12 V accented)
-/// rather than DAC volts; their circuit rework is in progress. Remove each one as it is ported.
-const LEGACY_ACCENT_VOICES: [usize; 3] = [5, 6, 7];
-
-fn trigger(voices: &mut [Box<dyn Voice>], track: &Track, dac_volts: f64) {
-    let accent = if LEGACY_ACCENT_VOICES.contains(&track.voice) {
-        let code = dac_volts * 63.0 / 5.0;
-        let (low, high) = ACCENTED_CODES;
-        6.0 + 6.0 * ((code - low as f64) / (high - low) as f64).clamp(0.0, 1.0)
-    } else {
-        dac_volts
-    };
-    voices[track.voice].trigger(track.variant, accent);
 }
 
 #[cfg(test)]
