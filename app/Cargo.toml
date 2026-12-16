@@ -10,4 +10,5 @@ path = "src/main.rs"
 [dependencies]
 tr909 = { path = ".." }
 gpui = "0.3"
+gpui_platform = { version = "0.3", features = ["runtime_shaders", "font-kit"] }
 cpal = "0.15.3"
