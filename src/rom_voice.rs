@@ -171,10 +171,10 @@ fn cymbal_rom_hz(tune: f64) -> f64 {
 /// Ebers-Moll collector current, and its slope, of a transistor driven with base current `ib` at
 /// `vce` (`vec` for a PNP).
 fn collector_current(vce: f64, ib: f64, bf: f64, br: f64) -> (f64, f64) {
-    let reverse = (-vce / VT).exp();
-    let d = 1.0 / bf + reverse / br;
-    let ic = ib * (1.0 - (1.0 + 1.0 / br) * reverse) / d;
-    (ic, ib * ((1.0 + 1.0 / br) / bf + 1.0 / br) * reverse / (VT * d * d))
+    let reverse = (vce * (-1.0 / VT)).exp();
+    let inverse_d = 1.0 / (1.0 / bf + reverse * (1.0 / br));
+    let ic = ib * (1.0 - (1.0 + 1.0 / br) * reverse) * inverse_d;
+    (ic, ib * ((1.0 + 1.0 / br) / bf + 1.0 / br) * (1.0 / VT) * reverse * inverse_d * inverse_d)
 }
 
 /// Counter, ROM (or stand-in) and latch: DAC codes per ROM clock, averaged over each audio sample.
@@ -324,31 +324,51 @@ impl AntiLogBase {
         ((run_volts - LOGIC_VOLTS) / self.run + (accent_volts - LOGIC_VOLTS) / accent)
             / (1.0 / self.reference + 1.0 / self.run + 1.0 / accent)
     }
+
+    /// Base current per amp of envelope current, with RUN low and high.
+    fn gains(&self, accent_volts: f64) -> [f64; 2] {
+        [0.0, LOGIC_VOLTS].map(|run| EARLY_RATIO * (self.offset(run, accent_volts) / VT).exp())
+    }
 }
 
 /// DAC → coupling capacitor → 22 ohm node → VCA transistor → 47k transimpedance → two Sallen-Key
 /// low-passes → output capacitor → LEVEL amplifier. The transimpedance stage runs at a noise gain of
 /// ~160, so its op-amp's gain-bandwidth shapes the VCA: it is the netlists' M5218 macro-model.
 struct Chain {
-    h: f64,
+    dt: f64,
+    /// 1 / (1 + dt / (R C)): the op-amp's leaky integrator, implicit Euler.
+    hold: f64,
+    /// Op-amp output volts per unit of tanh swing in one substep.
+    slew: f64,
     coupling: f64,
     node: f64,
     virtual_ground: f64,
     opamp: f64,
+    /// Last substep's drive, held op-amp output and inverse Jacobian: a chord step from them predicts
+    /// the next solution.
+    last: (f64, f64, [f64; 4]),
     filter: Trapezoid<5, 1>,
     level: f64,
 }
 
+/// Newton stop: the solve converges quadratically, so a step this small leaves an error far below it.
+const NEWTON_VOLTS: f64 = 1e-6;
+
 impl Chain {
     fn new(sample_rate: f64, output_farads: f64) -> Self {
         let h = 1.0 / sample_rate;
+        let dt = h / VCA_SUBSTEPS as f64;
+        let hold = 1.0 / (1.0 + dt / (OPAMP_OHMS * OPAMP_FARADS));
         let (a, b) = filter_matrices(output_farads);
         Self {
-            h,
+            dt,
+            hold,
+            slew: dt / OPAMP_FARADS * OPAMP_AMPS * hold,
             coupling: LOGIC_VOLTS * MID_CODE / 63.0,
             node: 0.0,
             virtual_ground: 0.0,
             opamp: 0.0,
+            last: (0.0, 0.0, [0.0; 4]),
             filter: Trapezoid::new(&a, &b, h),
             level: 0.5,
         }
@@ -356,32 +376,38 @@ impl Chain {
 
     /// `dac_volts`: the DAC's mean over each substep, so the loop sees the ROM steps.
     fn process(&mut self, dac_volts: [f64; VCA_SUBSTEPS], base_current: f64) -> f64 {
-        let dt = self.h / VCA_SUBSTEPS as f64;
-        let hold = 1.0 + dt / (OPAMP_OHMS * OPAMP_FARADS);
         for dac in dac_volts {
             let drive = dac - self.coupling;
-            let (mut n, mut vg) = (self.node, self.virtual_ground);
-            let mut output = self.opamp;
+            let held = self.opamp * self.hold;
+            let (last_drive, last_held, [i11, i12, i21, i22]) = self.last;
+            let (f1, f2) = ((drive - last_drive) * (1.0 / DAC_OHMS), (held - last_held) * (1.0 / R_VCA_FEEDBACK));
+            let mut n = self.node - (i11 * f1 + i12 * f2);
+            let mut vg = self.virtual_ground - (i21 * f1 + i22 * f2);
+            let mut output = held;
+            let mut inverse = [0.0; 4];
             for _ in 0..30 {
-                let swing = (-OPAMP_GAIN * vg).tanh();
-                output = (self.opamp + dt / OPAMP_FARADS * OPAMP_AMPS * swing) / hold;
-                let d_output = -dt / OPAMP_FARADS * OPAMP_AMPS * OPAMP_GAIN * (1.0 - swing * swing) / hold;
+                let swing = tanh(-OPAMP_GAIN * vg);
+                output = held + self.slew * swing;
+                let d_output = -self.slew * OPAMP_GAIN * (1.0 - swing * swing);
                 let (ic, slope) = collector_current(vg - n, base_current, BJT_BF, BJT_BR);
-                let f1 = (drive - n) / DAC_OHMS - n / R_SHUNT + base_current + ic;
-                let f2 = (output - vg) / R_VCA_FEEDBACK - ic;
+                let f1 = (drive - n) * (1.0 / DAC_OHMS) - n * (1.0 / R_SHUNT) + base_current + ic;
+                let f2 = (output - vg) * (1.0 / R_VCA_FEEDBACK) - ic;
                 let (j11, j12) = (-1.0 / DAC_OHMS - 1.0 / R_SHUNT - slope, slope);
-                let (j21, j22) = (slope, (d_output - 1.0) / R_VCA_FEEDBACK - slope);
-                let det = j11 * j22 - j12 * j21;
-                let dn = ((f1 * j22 - f2 * j12) / det).clamp(-0.02, 0.02);
-                let dvg = ((f2 * j11 - f1 * j21) / det).clamp(-0.02, 0.02);
+                let (j21, j22) = (slope, (d_output - 1.0) * (1.0 / R_VCA_FEEDBACK) - slope);
+                let inverse_det = 1.0 / (j11 * j22 - j12 * j21);
+                inverse = [j22 * inverse_det, -j12 * inverse_det, -j21 * inverse_det, j11 * inverse_det];
+                let dn = (f1 * inverse[0] + f2 * inverse[1]).clamp(-0.02, 0.02);
+                let dvg = (f1 * inverse[2] + f2 * inverse[3]).clamp(-0.02, 0.02);
                 n -= dn;
                 vg -= dvg;
-                if dn.abs() < 1e-12 && dvg.abs() < 1e-12 {
+                if dn.abs() < NEWTON_VOLTS && dvg.abs() < NEWTON_VOLTS {
+                    output -= d_output * dvg;
                     break;
                 }
             }
             (self.node, self.virtual_ground, self.opamp) = (n, vg, output);
-            self.coupling += dt * (drive - n) / (DAC_OHMS * C_COUPLING);
+            self.last = (drive, held, inverse);
+            self.coupling += self.dt * (drive - n) / (DAC_OHMS * C_COUPLING);
         }
         self.filter.step([self.opamp]);
         let s = &self.filter.state;
@@ -391,6 +417,18 @@ impl Chain {
     fn set_level(&mut self, position: f64) {
         self.level = position;
     }
+}
+
+/// tanh, by its odd series where the op-amp input sits (millivolts); the series' remainder is below
+/// an ulp there.
+fn tanh(x: f64) -> f64 {
+    if x.abs() > 0.05 {
+        return x.tanh();
+    }
+    let x2 = x * x;
+    x * (1.0
+        + x2 * (-1.0 / 3.0
+            + x2 * (2.0 / 15.0 + x2 * (-17.0 / 315.0 + x2 * (62.0 / 2835.0 + x2 * (-1382.0 / 155_925.0))))))
 }
 
 /// States: C148, C149 (Q80 base), C150, C151 (Q81 base), output capacitor; input: IC67b output.
@@ -426,15 +464,18 @@ pub struct HiHat {
     q73: f64,
     trig_left: u32,
     closed: bool,
-    accent: f64,
-    closed_decay: f64,
-    open_decay: f64,
+    gains: [f64; 2],
+    closed_ohms: f64,
+    /// Through R452 + VR23 and R453.
+    open_siemens: f64,
+    /// What is left of 5 V − C135 after one sample of open recharge (all substeps at once).
+    open_recharge: f64,
 }
 
 impl HiHat {
     pub fn new(sample_rate: f64, rom: Option<Vec<u8>>) -> Self {
         let rom_hz = hihat_rom_hz();
-        Self {
+        let mut hihat = Self {
             rom: Playback::new(rom, HIHAT_STAND_IN),
             rom_hz,
             step: rom_hz / sample_rate,
@@ -444,34 +485,66 @@ impl HiHat {
             q73: 0.0,
             trig_left: 0,
             closed: false,
-            accent: LOGIC_VOLTS,
-            closed_decay: 0.5,
-            open_decay: 0.5,
-        }
+            gains: HIHAT_BASE.gains(LOGIC_VOLTS),
+            closed_ohms: 0.0,
+            open_siemens: 0.0,
+            open_recharge: 0.0,
+        };
+        hihat.set_knob(1, 0.5);
+        hihat.set_knob(2, 0.5);
+        hihat
     }
 
     /// C135 charges from +5 V through R452 + VR23 and through R453 from IC67a's +5 V summing node, plus
     /// R451 + VR21 via Q73 when closed; Q74
     /// empties it during TRIG.
     fn envelope_step(&mut self) {
-        let open = R452 + VR23 * audio_taper(self.open_decay);
-        let closed = R451 + VR21 * self.closed_decay;
-        let trig_base = if self.trig_left > 0 { (LOGIC_VOLTS - VBE) / R454 - VBE / R455 } else { 0.0 };
+        let triggered = self.trig_left > 0;
+        self.trig_left = self.trig_left.saturating_sub(1);
         let dt = self.h / ENVELOPE_SUBSTEPS as f64;
+        if !triggered {
+            let u = LOGIC_VOLTS - self.c135;
+            if !self.closed {
+                self.c135 = LOGIC_VOLTS - u * self.open_recharge;
+                return;
+            }
+            // Q73's current, linearised over one sample, makes the substeps an affine recurrence in u.
+            let gain = self.settle_q73(u);
+            let k = dt / C135;
+            let decay = k * (self.open_siemens + gain);
+            let shift = k * (self.q73 - gain * u);
+            let a = (1.0 - decay).powi(ENVELOPE_SUBSTEPS as i32);
+            let next = a * u - shift * (1.0 - a) / decay;
+            self.q73 += gain * (next - u);
+            self.c135 = LOGIC_VOLTS - next;
+            return;
+        }
+        let trig_base = (LOGIC_VOLTS - VBE) / R454 - VBE / R455;
         for _ in 0..ENVELOPE_SUBSTEPS {
-            let mut charge = (LOGIC_VOLTS - self.c135) * (1.0 / open + 1.0 / R453);
+            let mut charge = (LOGIC_VOLTS - self.c135) * self.open_siemens;
             if self.closed {
-                for _ in 0..4 {
-                    let vec = LOGIC_VOLTS - self.c135 - self.q73 * closed;
-                    let (ic, slope) = collector_current(vec, Q73_BASE_AMPS, PNP_BF, PNP_BR);
-                    self.q73 -= (self.q73 - ic) / (1.0 + slope * closed);
-                }
+                self.settle_q73(LOGIC_VOLTS - self.c135);
                 charge += self.q73;
             }
-            let (discharge, _) = collector_current(self.c135, trig_base, BJT_BF, BJT_BR);
-            self.c135 += dt * (charge - discharge) / C135;
+            charge -= collector_current(self.c135, trig_base, BJT_BF, BJT_BR).0;
+            self.c135 += dt * charge / C135;
         }
-        self.trig_left = self.trig_left.saturating_sub(1);
+    }
+
+    /// Solves Q73's collector current for 5 V − C135 = `u` from its last value; returns its slope in u.
+    fn settle_q73(&mut self, u: f64) -> f64 {
+        let closed = self.closed_ohms;
+        let mut gain = 0.0;
+        for _ in 0..4 {
+            let (ic, slope) = collector_current(u - self.q73 * closed, Q73_BASE_AMPS, PNP_BF, PNP_BR);
+            let step = (self.q73 - ic) / (1.0 + slope * closed);
+            gain = slope / (1.0 + slope * closed);
+            self.q73 -= step;
+            if step.abs() <= 1e-6 * self.q73.abs() {
+                break;
+            }
+        }
+        gain
     }
 }
 
@@ -485,15 +558,19 @@ impl Voice for HiHat {
             self.rom.start(0, 0x6000);
         }
         self.trig_left = (TRIG_SECONDS / self.h).round() as u32;
-        self.accent = accent_volts;
+        self.gains = HIHAT_BASE.gains(accent_volts);
     }
 
     /// Panel order: LEVEL (VR22 50k(B)), CH DECAY (VR21 100k(B)), OH DECAY (VR23 1M(A)).
     fn set_knob(&mut self, knob: usize, position: f64) {
         match knob {
             0 => self.chain.set_level(position),
-            1 => self.closed_decay = position,
-            2 => self.open_decay = position,
+            1 => self.closed_ohms = R451 + VR21 * position,
+            2 => {
+                self.open_siemens = 1.0 / (R452 + VR23 * audio_taper(position)) + 1.0 / R453;
+                let dt = self.h / ENVELOPE_SUBSTEPS as f64;
+                self.open_recharge = (1.0 - dt * self.open_siemens / C135).powi(ENVELOPE_SUBSTEPS as i32);
+            }
             _ => {}
         }
     }
@@ -501,9 +578,8 @@ impl Voice for HiHat {
     fn process(&mut self, noise: f64) -> f64 {
         self.envelope_step();
         let dac = self.rom.dac_volts(self.step, self.rom_hz, noise);
-        let run = if self.rom.running { LOGIC_VOLTS } else { 0.0 };
         let envelope = ((LOGIC_VOLTS - self.c135) / R453).max(0.0);
-        let base = envelope * EARLY_RATIO * (HIHAT_BASE.offset(run, self.accent) / VT).exp();
+        let base = envelope * self.gains[self.rom.running as usize];
         self.chain.process(dac, base)
     }
 }
@@ -516,7 +592,7 @@ pub struct Cymbal {
     sample_rate: f64,
     rom_hz: f64,
     chain: Chain,
-    accent: f64,
+    gains: [f64; 2],
 }
 
 impl Cymbal {
@@ -527,7 +603,7 @@ impl Cymbal {
             sample_rate,
             rom_hz: cymbal_rom_hz(0.5),
             chain: Chain::new(sample_rate, C_CYMBAL_OUTPUT),
-            accent: LOGIC_VOLTS,
+            gains: CYMBAL_BASE.gains(LOGIC_VOLTS),
         }
     }
 }
@@ -535,11 +611,11 @@ impl Cymbal {
 impl Voice for Cymbal {
     fn trigger(&mut self, _variant: usize, accent_volts: f64) {
         self.rom.start(0, ROM_SIZE);
-        self.accent = accent_volts;
+        self.gains = CYMBAL_BASE.gains(accent_volts);
     }
 
     fn hold_accent(&mut self, accent_volts: f64) {
-        self.accent = accent_volts;
+        self.gains = CYMBAL_BASE.gains(accent_volts);
     }
 
     /// Panel order: LEVEL (VR24 / VR26 50k(B)), TUNE (VR25 / VR27 10k(B)).
@@ -554,9 +630,8 @@ impl Voice for Cymbal {
     fn process(&mut self, noise: f64) -> f64 {
         let envelope_code = if self.rom.running { (self.rom.counter() >> 9 & 63) as f64 } else { 0.0 };
         let dac = self.rom.dac_volts(self.rom_hz / self.sample_rate, self.rom_hz, noise);
-        let run = if self.rom.running { LOGIC_VOLTS } else { 0.0 };
         let envelope = LOGIC_VOLTS * (1.0 - envelope_code / 63.0) / (self.circuit.envelope_ohms + DAC_OHMS);
-        let base = envelope * EARLY_RATIO * (CYMBAL_BASE.offset(run, self.accent) / VT).exp();
+        let base = envelope * self.gains[self.rom.running as usize];
         self.chain.process(dac, base)
     }
 }
