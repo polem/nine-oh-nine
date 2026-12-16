@@ -176,7 +176,7 @@ impl Tom {
             trig_left: 0,
             accent: 0.0,
             env4: [0.0; 2],
-            vco: [Vco::default(); 3],
+            vco: parts.vco.map(Vco::new),
             shaper: [Shaper::new(R104), Shaper::new(parts.vco2_series), Shaper::new(R104)],
             vca: Default::default(),
             boost: 0.0,
@@ -224,9 +224,9 @@ impl Tom {
     fn envelope_loads(&self) -> [f64; 3] {
         let [vca1, _, vca3] = &self.vca;
         [
-            (self.env1 - vca1.base) / R107,
-            (self.env3 - vca3.base) / R110,
-            self.hold / (VR11 * self.decay + R111) + (self.hold - self.env2) / R100,
+            (self.env1 - vca1.base) * (1.0 / R107),
+            (self.env3 - vca3.base) * (1.0 / R110),
+            self.hold / (VR11 * self.decay + R111) + (self.hold - self.env2) * (1.0 / R100),
         ]
     }
 
@@ -249,18 +249,18 @@ impl Tom {
         // Q15 pulls the reset line to +15 V during TRIG.
         let reset_line = triggered.then_some(RAIL - VCE_SAT);
 
-        let vdd = RAIL * (R112 + VR10 * self.tune) / (R113 + VR10 + R112);
-        let vss = -R64 * (vdd / R66 + self.env4[0] / R60 + self.env4[1] / R61);
-        self.env4[0] = charge(self.env4[0], reset_line, C16, self.env4[0] / R60, h);
-        self.env4[1] = charge(self.env4[1], reset_line, C17, self.env4[1] / R61, h);
+        let vdd = (R112 + VR10 * self.tune) * (RAIL / (R113 + VR10 + R112));
+        let vss = -(vdd * (R64 / R66) + self.env4[0] * (R64 / R60) + self.env4[1] * (R64 / R61));
+        self.env4[0] = charge(self.env4[0], reset_line, C16, self.env4[0] * (1.0 / R60), h);
+        self.env4[1] = charge(self.env4[1], reset_line, C17, self.env4[1] * (1.0 / R61), h);
 
         let threshold = OPAMP_SAT * R67 / (R67 + R69);
-        for (vco, c) in self.vco.iter_mut().zip(p.vco) {
-            vco.advance(triggered, vdd, vss, threshold, R73 * c, h);
+        for vco in &mut self.vco {
+            vco.advance(triggered, vdd, vss, threshold, h);
         }
 
         // Q18's base conducts into whichever junction is lower: the shaper node, or VCO1 on its negative swing.
-        let q18_drive = (self.boost - VBE - self.shaper[0].v.min(self.vco[0].triangle)).max(0.0) / R101;
+        let q18_drive = (self.boost - VBE - self.shaper[0].v.min(self.vco[0].triangle)).max(0.0) * (1.0 / R101);
         self.boost = charge(self.boost, reset_line, p.boost, q18_drive, h);
         self.shaper[0].solve(self.vco[0].triangle, q18_drive);
         self.shaper[1].solve(self.vco[1].triangle, 0.0);
@@ -268,18 +268,18 @@ impl Tom {
 
         let [env1, env3, hold] = self.charge_envelopes(accent_line);
         let [vca1, vca2, vca3] = &mut self.vca;
-        let i108 = (self.env2 - vca1.base) / R108;
-        let i109 = (self.env2 - vca2.base) / R109;
-        self.env2 += h * ((self.hold - self.env2) / R100 - i108 - i109) / p.env2;
+        let i108 = (self.env2 - vca1.base) * (1.0 / R108);
+        let i109 = (self.env2 - vca2.base) * (1.0 / R109);
+        self.env2 += h * ((self.hold - self.env2) * (1.0 / R100) - i108 - i109) / p.env2;
         (self.env1, self.env3, self.hold) = (env1, env3, hold);
 
         let node1 = parallel(R99, R104);
         let node2 = parallel(R99, p.vco2_series);
-        let c1 = self.shaper[0].v * R99 / (R104 + R99);
+        let c1 = self.shaper[0].v * (R99 / (R104 + R99));
         let c2 = self.shaper[1].v * R99 / (p.vco2_series + R99);
         let noisy = parallel(node1, R114);
-        let c3 = (self.shaper[2].v / R104 + tom_noise / R114) * noisy;
-        let q19_base = (self.env1 / R107 + self.env2 / R108) * parallel(R107, R108);
+        let c3 = self.shaper[2].v * (noisy / R104) + tom_noise * (noisy / R114);
+        let q19_base = self.env1 * (R108 / (R107 + R108)) + self.env2 * (R107 / (R107 + R108));
         vca1.solve(q19_base, parallel(R107, R108), c1, node1);
         vca2.solve(self.env2, R109, c2, node2);
         vca3.solve(self.env3, R110, c3, noisy);
@@ -293,24 +293,29 @@ impl Tom {
 /// Schmitt comparator, 4069UB inverter pair swinging between VDD and VSS, and R73 integrator.
 /// The triangle rises at |VSS| / R73 C and falls at VDD / R73 C, so the pitch bend on VSS
 /// only stretches the rising half.
-#[derive(Clone, Copy, Default)]
 struct Vco {
     triangle: f64,
     rising: bool,
+    /// 1 / R73 C
+    rate: f64,
 }
 
 impl Vco {
-    fn advance(&mut self, reset: bool, vdd: f64, vss: f64, threshold: f64, rc: f64, h: f64) {
+    fn new(c: f64) -> Self {
+        Self { triangle: 0.0, rising: false, rate: 1.0 / (R73 * c) }
+    }
+
+    fn advance(&mut self, reset: bool, vdd: f64, vss: f64, threshold: f64, h: f64) {
         if reset {
             // Comparator held low through D13/R62, inverters at VDD, Q13 puts R71 across the capacitor.
             // Q13's collector faces R71, so a negative triangle drives it in reverse, limited to Br Ib.
             let ib = (RAIL - VCE_SAT - VBE) / R72;
             let q13 = (self.triangle / R71).clamp(-BJT_BR * ib, BJT_BF * ib);
-            self.triangle -= h * (vdd / R73 + q13) * R73 / rc;
+            self.triangle -= h * (vdd + q13 * R73) * self.rate;
             self.rising = false;
             return;
         }
-        let (up, down) = (-vss / rc, vdd / rc);
+        let (up, down) = (-vss * self.rate, vdd * self.rate);
         // The inverters flip once the comparator has slewed half its swing.
         let delay = OPAMP_SAT / OPAMP_SLEW;
         if self.rising {
@@ -509,6 +514,8 @@ struct Vca {
 impl Vca {
     /// Solves base and collector together: once saturated, the transistor's conductance outgrows the
     /// node's, and a collector voltage lagged by one sample would oscillate.
+    // Inlined so that the constant resistances' reciprocals fold.
+    #[inline(always)]
     fn solve(&mut self, envelope: f64, base_resistor: f64, node: f64, node_resistance: f64) {
         if envelope < VCA_CUTOFF {
             (self.base, self.collector, self.emitter_current) = (envelope, node, 0.0);
