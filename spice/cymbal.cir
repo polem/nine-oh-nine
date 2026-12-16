@@ -1,0 +1,119 @@
+* TR-909 crash and ride analog chain, voicing board (service notes, Jun 15 1984, p.11, grid B-F/10-24)
+* Crash: RA10, C127, R431, Q71, IC51b, Q75/Q76 filters, C132, IC65a, VR24; envelope RA11 -> R432 270k
+* -> IC52b / Q70. Ride: RA12, C128, R438, Q69, IC51a, Q77/Q78, C133, IC64a, VR26; RA13 -> R439 470k ->
+* IC52a / Q68. Same values otherwise. See ../docs/rom-voices-reading.md.
+* The ROM, counters and latch are behavioural: a test tone quantised to the 6-bit DAC, one code per
+* ROM clock (fclk, TUNE 0.5 in rom_clock.cir), 32768 samples; RA11/RA13 see counter bits 9-14.
+
+.param fclk=40245   ; ROM clock at TUNE 0.5 (rom_clock.cir)
+.param ftone=3000   ; test tone stored in the "ROM"
+.param renv=270k    ; R432 (crash) or R439 (ride)
+.param vacc=5       ; accent DAC open-circuit voltage (5 V * code / 63), behind 2.54k
+.param level=0.5    ; VR24 / VR26 50k(B) position
+.param t0=201m      ; hit, after 200 ms settle
+
+VCCP vp 0 15
+VCCN vn 0 -15
+V5 v5 0 5
+
+* --- op-amp: M5218 class, rail-clamped, ~1 V/us slew, ~3 MHz GBW (as bd.cir)
+.subckt opamp p n out vp vn
+G1 0 b cur={1m*tanh(20*V(p,n))}
+Rb b 0 1Meg
+Cb b 0 1n
+Dhi b hi dclamp
+Vhi hi 0 13.5
+Dlo lo b dclamp
+Vlo lo 0 -13.5
+E1 o 0 b 0 1
+Ro o out 50
+.model dclamp D(Is=1e-12 N=0.05)
+.ends
+
+.model Q2SC2603 NPN(Is=1e-14 Bf=300 Br=6 Vaf=100 Cje=8p Cjc=4p Tf=0.4n Tr=50n)
+.model Q2SA1115 PNP(Is=1e-14 Bf=250 Vaf=80 Cje=10p Cjc=6p Tf=0.5n Tr=60n)
+
+* --- RUN (IC59d / IC57a): high while c15 is low, i.e. for 32768 ROM clocks after the hit
+Brun run 0 V = 5*u(time-{t0})*u({t0}+32768/{fclk}-time)
+
+* --- ROM + latch + RA10/RA12 (RM0621, R = 5k): 5 V * code / 63 behind 2.54k
+Bdac dac0 0 V = 5/63*(time < {t0} ? 32 : floor(32.5 + 31*sin(2*pi*{ftone}*min(floor((time-{t0})*{fclk}), 32767)/{fclk})))
+Rdac dac0 dac 2.54k
+* latch-output edge time (0.25 us) so the solver can step over the DAC edges
+Cdac dac 0 100p
+C127 dac n 10u
+R431 n 0 22
+
+* --- envelope DAC RA11/RA13: counter bits c9-c14, i.e. 5 V * floor(count / 512) / 63; 0 when stopped
+Benv env0 0 V = 5/63*floor(min(max((time-{t0})*{fclk}, 0), 32767.5)/512)*u({t0}+32768/{fclk}-time)
+Renvd env0 env 2.54k
+Cenv env 0 100p
+
+* --- anti-log converter: IC52b (+ at +5 V) sinks (5 - V(env))/(2.54k + R432) through Q70's left PNP
+R432 env s {renv}
+C126 s o52 1000p
+X52 v5 s o52 vp vn opamp
+R430 o52 e70 2.2k
+Q70l s bl e70 Q2SA1115
+Q70r c70 v5r e70 Q2SA1115
+R429 v5r v5 100
+R428 bl v5 220
+R427 run bl 2.2k
+Vacc acc0 0 {vacc}
+Racc acc0 acc 2.54k
+R426 acc bl 4.7k
+
+* --- VCA: Q71 saturated, emitter at the 22 ohm node, collector into IC51b's virtual ground
+Q71 vg c70 n Q2SC2603
+R425 vg o51 47k
+X51 0 vg o51 vp vn opamp
+
+* --- two Sallen-Key low-passes with emitter followers Q75, Q76
+R456 o51 s1 5.6k
+C136 s1 e75 1200p
+R457 s1 b75 5.6k
+C137 b75 0 1000p
+Q75 vp b75 e75 Q2SC2603
+R458 e75 vn 10k
+R459 e75 s2 5.6k
+C138 s2 e76 2700p
+R461 s2 b76 5.6k
+C139 b76 0 390p
+Q76 vp b76 e76 Q2SC2603
+R460 e76 vn 10k
+
+* --- C132 into the LEVEL amplifier IC65a, VR24 50k(B) as feedback
+C132 e76 h 10u
+R445 h vg65 22k
+RVR24 vg65 out {50k*level+1}
+X65 0 vg65 out vp vn opamp
+
+.options method=gear reltol=1e-4
+.tran 5u 1250m 0 5u
+
+.control
+run
+meas tran a1 rms v(out) from=201.5m to=206m
+meas tran a2 rms v(out) from=206m to=250m
+meas tran a3 rms v(out) from=250m to=400m
+meas tran a4 rms v(out) from=400m to=700m
+meas tran a5 rms v(out) from=700m to=1000m
+meas tran a6 rms v(out) from=1000m to=1100m
+meas tran a7 rms v(out) from=1150m to=1250m
+alterparam renv=470k
+reset
+run
+meas tran b1 rms v(out) from=201.5m to=206m
+meas tran b2 rms v(out) from=206m to=250m
+meas tran b3 rms v(out) from=250m to=400m
+meas tran b4 rms v(out) from=400m to=700m
+meas tran b5 rms v(out) from=700m to=1000m
+meas tran b6 rms v(out) from=1000m to=1100m
+alterparam renv=270k
+alterparam vacc=2.5
+reset
+run
+meas tran c1 rms v(out) from=201.5m to=206m
+meas tran c3 rms v(out) from=250m to=400m
+.endc
+.end

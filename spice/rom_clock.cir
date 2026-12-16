@@ -1,0 +1,48 @@
+* TR-909 ROM clock oscillators, voicing board (service notes, Jun 15 1984, p.11)
+* Hi-hat IC72c/d (R492 12k, C160 470p, R493 33k); crash IC59c/b and ride IC57b/c (R443/R441 6.8k
+* + VR25/VR27 10k(B) rheostat, C131/C130 470p, R442/R440 10k). See ../docs/rom-voices-reading.md.
+* 4011UB at +5 V: switch at VDD/2, 455 ohm outputs (TC4069UB IOL, as the snare), 5 pF inputs with clamp
+* diodes. The ROM clock is
+* half the oscillator frequency (IC73b / IC60a / IC56a).
+
+VDD vdd 0 5
+
+.model dclamp D(Is=1e-14 N=1)
+
+* one astable: the first gate inverts its input u (fed through rs from x), r runs from its output to x,
+* c from the second gate's output to x. The second gate follows the first's logic state: with gates
+* as continuous functions of their input node the solver finds a ~1 us analog stall at each edge that
+* propagation delay prevents in real gates.
+.model gate SW(vt=2.5 vh=1m ron=455 roff=1e9)
+.subckt astable x vdd r=12k rs=33k c=470p
+Rs x u {rs}
+Cin u 0 5p
+Dhi u vdd dclamp
+Dlo 0 u dclamp
+Sah vdd a 0 u gatelow
+Sal a 0 u 0 gate
+Rt a x {r}
+Sbh vdd b u 0 gate
+Sbl b 0 0 u gatelow
+Ct b x {c}
+.model gatelow SW(vt=-2.5 vh=1m ron=455 roff=1e9)
+.ends
+
+Xhh x1 vdd astable r=12k rs=33k c=470p
+* TUNE 0, 0.5, 1: VR25 in circuit 10k, 5k, 0
+Xc0 x2 vdd astable r=16.8k rs=10k c=470p
+Xc5 x3 vdd astable r=11.8k rs=10k c=470p
+Xc1 x4 vdd astable r=6.8k rs=10k c=470p
+
+.options method=gear reltol=1e-5
+.tran 2n 300u 0 2n uic
+
+.control
+run
+* periods of 10 cycles
+meas tran hh trig v(xhh.u) val=2.5 rise=3 targ v(xhh.u) val=2.5 rise=13
+meas tran c0 trig v(xc0.u) val=2.5 rise=3 targ v(xc0.u) val=2.5 rise=13
+meas tran c5 trig v(xc5.u) val=2.5 rise=3 targ v(xc5.u) val=2.5 rise=13
+meas tran c1 trig v(xc1.u) val=2.5 rise=3 targ v(xc1.u) val=2.5 rise=13
+.endc
+.end

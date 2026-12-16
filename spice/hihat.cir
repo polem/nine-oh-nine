@@ -1,0 +1,133 @@
+* TR-909 hi-hat analog chain, voicing board (service notes, Jun 15 1984, p.11, grid B-F/5-12)
+* From the RA9 DAC to the LEVEL amplifier IC65b. Later boards: C134 0.01u (SN 415300 and up).
+* See ../docs/rom-voices-reading.md. The ROM, counters and latch are a behavioural source: a test
+* tone quantised to the 6-bit DAC, one code per ROM clock (fclk from rom_clock.cir), held after the end.
+
+.param fclk=38030   ; ROM clock, half the IC72c/d oscillator (rom_clock.cir)
+.param ftone=3000   ; test tone stored in the "ROM"
+.param closed=5     ; CLOSED/OPEN line: 5 = closed hat, 0 = open
+.param vacc=5       ; accent DAC open-circuit voltage (5 V * code / 63), behind 2.54k
+.param ch=0.5 oh=0.5 level=0.5  ; VR21 100k(B), VR23 1M(A), VR22 50k(B) positions
+.param t0=201m      ; hit, after 200 ms settle
+.param samples=8192   ; ROM samples played: closed 0x2000, open 0x6000
+
+VCCP vp 0 15
+VCCN vn 0 -15
+V5 v5 0 5
+
+* --- op-amp: M5218 class, rail-clamped, ~1 V/us slew, ~3 MHz GBW (as bd.cir)
+.subckt opamp p n out vp vn
+G1 0 b cur={1m*tanh(20*V(p,n))}
+Rb b 0 1Meg
+Cb b 0 1n
+Dhi b hi dclamp
+Vhi hi 0 13.5
+Dlo lo b dclamp
+Vlo lo 0 -13.5
+E1 o 0 b 0 1
+Ro o out 50
+.model dclamp D(Is=1e-12 N=0.05)
+.ends
+
+.model Q2SC2603 NPN(Is=1e-14 Bf=300 Br=6 Vaf=100 Cje=8p Cjc=4p Tf=0.4n Tr=50n)
+.model Q2SA1115 PNP(Is=1e-14 Bf=250 Vaf=80 Cje=10p Cjc=6p Tf=0.5n Tr=60n)
+
+* --- control lines: TRIG 5 V for 2 ms, RUN/STOP (IC72a) high while the counter plays
+Vtrig trig 0 PULSE(0 5 {t0} 1u 1u 2m 10)
+Brun run 0 V = 5*u(time-{t0})*u({t0}+{samples}/{fclk}-time)
+Vcl cl 0 {closed}
+
+* --- ROM + IC68 latch + RA9 (RM0621, R = 5k): open-circuit 5 V * code / 63 behind 2.54k
+Bdac dac0 0 V = 5/63*(time < {t0} ? 32 : floor(32.5 + 31*sin(2*pi*{ftone}*min(floor((time-{t0})*{fclk}), {samples}-1)/{fclk})))
+Rdac dac0 dac 2.54k
+C157 dac n 10u
+R482 n 0 22
+
+* --- envelope: Q72/Q73 add the CH DECAY path when CLOSED is high; Q74 empties C135 during TRIG
+R447 cl b72 22k
+R448 b72 0 10k
+Q72 c72 b72 0 Q2SC2603
+R449 c72 b73 22k
+R450 v5 b73 10k
+Q73 c73 b73 v5 Q2SA1115
+R451 c73 vr21 10k
+RVR21 vr21 env {100k*ch+1}
+R452 v5 vr23 100k
+RVR23 vr23 env {1Meg*(0.1*(pow(100,oh)-1)/9.9+1e-3)}
+C135 env 0 1u
+R454 trig b74 22k
+R455 b74 0 10k
+Q74 env b74 0 Q2SC2603
+
+* --- anti-log converter: IC67a (+ at +5 V) sinks (5 - V(env))/R453 through Q84's left PNP
+R453 env s 220k
+C156 s o67a 1000p
+X67a v5 s o67a vp vn opamp
+R484 o67a e84 2.2k
+Q84l s bl e84 Q2SA1115
+Q84r c84 v5r e84 Q2SA1115
+R490 v5r v5 100
+R489 bl v5 150
+R488 run bl 2.2k
+Vacc acc0 0 {vacc}
+Racc acc0 acc 2.54k
+R481 acc bl 4.7k
+
+* --- VCA: Q85 saturated, emitter at the 22 ohm node, collector into IC67b's virtual ground
+R485 c84 b85 10k
+Q85 vg b85 n Q2SC2603
+R483 vg o67b 47k
+X67b 0 vg o67b vp vn opamp
+
+* --- two Sallen-Key low-passes with emitter followers Q80, Q81
+R480 o67b s1 5.6k
+C148 s1 e80 1200p
+R475 s1 b80 5.6k
+C149 b80 0 1000p
+Q80 vp b80 e80 Q2SC2603
+R476 e80 vn 10k
+R477 e80 s2 5.6k
+C150 s2 e81 2700p
+R479 s2 b81 5.6k
+C151 b81 0 390p
+Q81 vp b81 e81 Q2SC2603
+R478 e81 vn 10k
+
+* --- C134 into the LEVEL amplifier IC65b, VR22 50k(B) as feedback
+C134 e81 h 0.01u
+R444 h vg65 22k
+RVR22 vg65 out {50k*level+1}
+X65b 0 vg65 out vp vn opamp
+
+.options method=gear reltol=1e-4
+.tran 2u 500m 0 5u
+
+.control
+run
+meas tran a1 rms v(out) from=201.5m to=203m
+meas tran a2 rms v(out) from=203m to=210m
+meas tran a3 rms v(out) from=210m to=230m
+meas tran a4 rms v(out) from=230m to=260m
+meas tran a5 rms v(out) from=260m to=320m
+meas tran a6 rms v(out) from=320m to=420m
+meas tran a7 rms v(out) from=440m to=500m
+alterparam closed=0
+alterparam samples=24576
+reset
+run
+meas tran b1 rms v(out) from=201.5m to=203m
+meas tran b2 rms v(out) from=203m to=210m
+meas tran b3 rms v(out) from=210m to=230m
+meas tran b4 rms v(out) from=230m to=260m
+meas tran b5 rms v(out) from=260m to=320m
+meas tran b6 rms v(out) from=320m to=420m
+meas tran b7 rms v(out) from=440m to=500m
+alterparam closed=5
+alterparam samples=8192
+alterparam vacc=2.5
+reset
+run
+meas tran c1 rms v(out) from=201.5m to=203m
+meas tran c3 rms v(out) from=210m to=230m
+.endc
+.end
