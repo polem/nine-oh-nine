@@ -2,6 +2,7 @@ pub mod bass_drum;
 pub mod hand_clap;
 mod linear;
 pub mod machine;
+pub mod memory;
 pub mod noise;
 pub mod rim_shot;
 pub mod rom_voice;

@@ -4,6 +4,10 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU16, AtomicU32, Ordering};
 
+use crate::memory::{
+    ACCENTABLE, FLAMMABLE, Memory, Note, PATTERNS_PER_GROUP, PatternId, Scale, Settings, TOTAL_ACCENT,
+};
+
 use crate::bass_drum::{BassDrum, Knobs};
 use crate::hand_clap::HandClap;
 use crate::rim_shot::RimShot;
@@ -72,36 +76,103 @@ fn knob_count() -> usize {
     knob_offset(SECTIONS.len())
 }
 
+/// Fixed code of a per-instrument accent, whose intensity the panel cannot change (p.25).
+const INSTRUMENT_ACCENT_CODE: u8 = 34;
+/// Sequencer clock: the 16th of the 16th scale is 24 ticks.
+pub const TICKS_PER_QUARTER: u32 = 96;
+/// Flam intervals for SHUFFLE/FLAM + keys 9..=16 (p.26), independent of tempo.
+pub const FLAM_MS: [f64; 8] = [3.0, 6.0, 9.0, 12.0, 15.0, 18.0, 21.0, 24.0];
+const RIM_SHOT: usize = 5;
+
+pub fn step_ticks(scale: Scale) -> u32 {
+    match scale {
+        Scale::Sixteenth => 24,
+        Scale::ThirtySecond => 12,
+        Scale::EighthTriplet => 32,
+        Scale::SixteenthTriplet => 16,
+    }
+}
+
+/// Delay of a step's notes past its grid position. Shuffle bounces every second step, in the 16th and
+/// 32nd scales only; the 32nd scale pairs levels 1=2, 3=4, 5=6 (p.26).
+pub fn shuffle_ticks(settings: Settings, step: usize) -> u32 {
+    let level = settings.shuffle as u32 - 1;
+    match settings.scale {
+        _ if step % 2 == 0 => 0,
+        Scale::Sixteenth => 2 * level,
+        Scale::ThirtySecond => 2 * (level / 2),
+        Scale::EighthTriplet | Scale::SixteenthTriplet => 0,
+    }
+}
+
+/// The front-panel operating mode, picked by PATTERN and TRACK keys with or without SHIFT (p.9, 14–15, 18).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Mode {
+    PatternPlay,
+    PatternWrite,
+    TrackPlay,
+    TrackWrite,
+}
+
+/// What the sequencer plays: patterns `first..=last` of `bank` (a block or chain), or `track`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Selection {
+    pub mode: Mode,
+    pub bank: usize,
+    pub first: PatternId,
+    pub last: PatternId,
+    pub track: usize,
+}
+
+impl Default for Selection {
+    fn default() -> Self {
+        Self { mode: Mode::PatternPlay, bank: 0, first: 0, last: 0, track: 0 }
+    }
+}
+
+impl Selection {
+    const MODES: [Mode; 4] = [Mode::PatternPlay, Mode::PatternWrite, Mode::TrackPlay, Mode::TrackWrite];
+
+    fn pack(self) -> u32 {
+        self.mode as u32 | (self.bank as u32) << 2 | (self.first as u32) << 3 | (self.last as u32) << 9 | (self.track as u32) << 15
+    }
+
+    fn unpack(bits: u32) -> Self {
+        Self {
+            mode: Self::MODES[(bits & 3) as usize],
+            bank: (bits >> 2 & 1) as usize,
+            first: (bits >> 3 & 63) as usize,
+            last: (bits >> 9 & 63) as usize,
+            track: (bits >> 15 & 3) as usize,
+        }
+    }
+}
+
 /// State shared between the UI and the audio thread.
 pub struct Shared {
-    pattern: [AtomicU16; TRACKS.len()],
-    accents: AtomicU16,
+    memory: Memory,
+    selection: AtomicU32,
     knobs: Vec<AtomicU32>,
     tempo: AtomicU32,
     total_accent: AtomicU32,
     volume: AtomicU32,
     running: AtomicBool,
+    restart: AtomicBool,
+    cycle: AtomicBool,
+    guide: AtomicBool,
+    tap_write: AtomicBool,
+    /// Measure + 1 that the next STOP/CONT starts from (p.18); 0 for none.
+    jump: AtomicU16,
     playhead: AtomicU8,
-    pad_hits: AtomicU16,
+    playing: AtomicU8,
+    measure: AtomicU16,
+    /// Main keys played by hand: instrument bits, and accent bits shifted by 16.
+    pad_hits: AtomicU32,
 }
 
 impl Default for Shared {
     fn default() -> Self {
-        let knobs = SECTIONS
-            .iter()
-            .flat_map(|s| s.knobs.iter().map(|&(_, default)| AtomicU32::new(default.to_bits())))
-            .collect();
-        Self {
-            pattern: Default::default(),
-            accents: AtomicU16::new(0),
-            knobs,
-            tempo: AtomicU32::new(125f32.to_bits()),
-            total_accent: AtomicU32::new(0.67f32.to_bits()),
-            volume: AtomicU32::new(0.5f32.to_bits()),
-            running: AtomicBool::new(false),
-            playhead: AtomicU8::new(0),
-            pad_hits: AtomicU16::new(0),
-        }
+        Self::new(Memory::default())
     }
 }
 
@@ -114,23 +185,55 @@ fn store(value: &AtomicU32, x: f32) {
 }
 
 impl Shared {
+    pub fn new(memory: Memory) -> Self {
+        let knobs = SECTIONS
+            .iter()
+            .flat_map(|s| s.knobs.iter().map(|&(_, default)| AtomicU32::new(default.to_bits())))
+            .collect();
+        Self {
+            memory,
+            selection: AtomicU32::new(Selection::default().pack()),
+            knobs,
+            tempo: AtomicU32::new(125f32.to_bits()),
+            total_accent: AtomicU32::new(0.67f32.to_bits()),
+            volume: AtomicU32::new(0.5f32.to_bits()),
+            running: AtomicBool::new(false),
+            restart: AtomicBool::new(false),
+            cycle: AtomicBool::new(false),
+            guide: AtomicBool::new(false),
+            tap_write: AtomicBool::new(false),
+            jump: AtomicU16::new(0),
+            playhead: AtomicU8::new(0),
+            playing: AtomicU8::new(0),
+            measure: AtomicU16::new(0),
+            pad_hits: AtomicU32::new(0),
+        }
+    }
+
+    pub fn memory(&self) -> &Memory {
+        &self.memory
+    }
+    pub fn selection(&self) -> Selection {
+        Selection::unpack(self.selection.load(Ordering::Relaxed))
+    }
+    pub fn select(&self, selection: Selection) {
+        self.selection.store(selection.pack(), Ordering::Relaxed);
+    }
+    /// Whether `track` plays at `step` of the selected pattern.
     pub fn step(&self, track: usize, step: usize) -> bool {
-        self.pattern[track].load(Ordering::Relaxed) & (1 << step) != 0
+        let s = self.selection();
+        self.memory.note(s.bank, s.first, track, step).on
     }
     pub fn toggle_step(&self, track: usize, step: usize) {
-        self.pattern[track].fetch_xor(1 << step, Ordering::Relaxed);
-    }
-    pub fn clear_track(&self, track: usize) {
-        self.pattern[track].store(0, Ordering::Relaxed);
-    }
-    pub fn clear_accents(&self) {
-        self.accents.store(0, Ordering::Relaxed);
+        let s = self.selection();
+        let on = !self.memory.note(s.bank, s.first, track, step).on;
+        self.memory.set_note(s.bank, s.first, track, step, Note { on, accent: false, flam: false });
     }
     pub fn accent(&self, step: usize) -> bool {
-        self.accents.load(Ordering::Relaxed) & (1 << step) != 0
+        self.step(TOTAL_ACCENT, step)
     }
     pub fn toggle_accent(&self, step: usize) {
-        self.accents.fetch_xor(1 << step, Ordering::Relaxed);
+        self.toggle_step(TOTAL_ACCENT, step);
     }
     pub fn knob(&self, section: usize, knob: usize) -> f32 {
         load(&self.knobs[knob_offset(section) + knob])
@@ -162,12 +265,51 @@ impl Shared {
     pub fn set_running(&self, running: bool) {
         self.running.store(running, Ordering::Relaxed);
     }
+    /// START: plays the selection from its beginning.
+    pub fn start(&self) {
+        self.restart.store(true, Ordering::Relaxed);
+        self.set_running(true);
+    }
+    /// STOP/CONT: stops, or continues from where it stopped (p.14).
+    pub fn stop_continue(&self) {
+        self.set_running(!self.running());
+    }
+    /// The next STOP/CONT plays the track from `measure` (p.18).
+    pub fn jump_to(&self, measure: usize) {
+        self.jump.store(measure as u16 + 1, Ordering::Relaxed);
+    }
+    pub fn cycle(&self) -> bool {
+        self.cycle.load(Ordering::Relaxed)
+    }
+    pub fn set_cycle(&self, on: bool) {
+        self.cycle.store(on, Ordering::Relaxed);
+    }
+    pub fn guide(&self) -> bool {
+        self.guide.load(Ordering::Relaxed)
+    }
+    pub fn set_guide(&self, on: bool) {
+        self.guide.store(on, Ordering::Relaxed);
+    }
+    pub fn tap_write(&self) -> bool {
+        self.tap_write.load(Ordering::Relaxed)
+    }
+    pub fn set_tap_write(&self, on: bool) {
+        self.tap_write.store(on, Ordering::Relaxed);
+    }
     /// Step currently sounding, for the step LEDs.
     pub fn playhead(&self) -> usize {
         self.playhead.load(Ordering::Relaxed) as usize
     }
-    pub fn hit(&self, track: usize) {
-        self.pad_hits.fetch_or(1 << track, Ordering::Relaxed);
+    /// Pattern currently sounding.
+    pub fn playing(&self) -> PatternId {
+        self.playing.load(Ordering::Relaxed) as PatternId
+    }
+    /// Track measure currently sounding, from 0.
+    pub fn measure(&self) -> usize {
+        self.measure.load(Ordering::Relaxed) as usize
+    }
+    pub fn hit(&self, track: usize, accent: bool) {
+        self.pad_hits.fetch_or(1 << track | (accent as u32) << (16 + track), Ordering::Relaxed);
     }
 }
 
@@ -193,81 +335,231 @@ pub struct Machine {
     noise: NoiseGenerator,
     sample_rate: f64,
     applied_knobs: Vec<f32>,
-    was_running: bool,
+    running: bool,
+    bank: usize,
+    pattern: PatternId,
+    settings: Settings,
+    measure: usize,
     step: usize,
-    samples_to_next_step: f64,
+    /// Clock tick within the step, and the tick its notes sound on.
+    tick: u32,
+    note_tick: u32,
+    beat_tick: u32,
+    samples_to_next_tick: f64,
+    /// Second hit of a flam, per flammable instrument: samples left and accent volts.
+    flams: [Option<(u32, f64)>; FLAMMABLE],
 }
 
 impl Machine {
     /// `voices` is laid out as [`voices`] returns it: [`Section::voice`] and [`Track::voice`] index into it.
     pub fn new(sample_rate: f64, shared: Arc<Shared>, voices: Vec<Box<dyn Voice>>) -> Self {
         assert_eq!(voices.len(), VOICE_COUNT);
-        Self {
+        let mut machine = Self {
             shared,
             voices,
             noise: NoiseGenerator::new(sample_rate),
             sample_rate,
             applied_knobs: vec![f32::NAN; knob_count()],
-            was_running: false,
+            running: false,
+            bank: 0,
+            pattern: 0,
+            settings: Settings::default(),
+            measure: 0,
             step: 0,
-            samples_to_next_step: 0.0,
-        }
+            tick: 0,
+            note_tick: 0,
+            beat_tick: 0,
+            samples_to_next_tick: 0.0,
+            flams: [None; FLAMMABLE],
+        };
+        machine.rewind();
+        machine
     }
 
     /// Fills `out` with mono samples at digital full scale.
     pub fn render(&mut self, out: &mut [f32]) {
         self.apply_knobs();
-        self.trigger_pads();
         let running = self.shared.running();
-        if running && !self.was_running {
-            self.step = 0;
-            self.samples_to_next_step = 0.0;
+        if self.shared.restart.swap(false, Ordering::Relaxed) {
+            self.rewind();
+        } else if running && !self.running {
+            if let Some(measure) = self.shared.jump.swap(0, Ordering::Relaxed).checked_sub(1) {
+                self.rewind();
+                self.go_to_measure(measure as usize);
+            }
         }
-        self.was_running = running;
+        self.running = self.shared.running();
+        self.trigger_pads();
 
         let volume = self.shared.volume() as f64;
         for sample in out {
-            if running {
-                if self.samples_to_next_step <= 0.0 {
-                    self.play_step();
-                    self.samples_to_next_step += self.sample_rate * 60.0 / (self.shared.tempo() as f64 * 4.0);
+            if self.running {
+                while self.running && self.samples_to_next_tick <= 0.0 {
+                    self.clock_tick();
+                    self.samples_to_next_tick +=
+                        self.sample_rate * 60.0 / (self.shared.tempo() as f64 * TICKS_PER_QUARTER as f64);
                 }
-                self.samples_to_next_step -= 1.0;
+                self.samples_to_next_tick -= 1.0;
             }
+            self.play_flams();
             let noise = self.noise.next();
             let mix: f64 = self.voices.iter_mut().map(|v| v.process(noise)).sum();
             *sample = (volume * mix / VOLTS_AT_FULL_SCALE) as f32;
         }
     }
 
-    fn play_step(&mut self) {
-        let accent = self.accent_volts(self.shared.accent(self.step));
-        for (index, track) in TRACKS.iter().enumerate() {
-            if self.shared.step(index, self.step) {
-                trigger(&mut self.voices, track, accent);
-            }
-        }
-        self.shared.playhead.store(self.step as u8, Ordering::Relaxed);
-        self.step = (self.step + 1) % STEPS;
+    /// Back to the first step of the selection, or of the track's first measure.
+    fn rewind(&mut self) {
+        let selection = self.shared.selection();
+        self.bank = selection.bank;
+        self.pattern = selection.first;
+        self.step = 0;
+        self.tick = 0;
+        self.beat_tick = 0;
+        self.samples_to_next_tick = 0.0;
+        self.go_to_measure(0);
     }
 
+    fn go_to_measure(&mut self, measure: usize) {
+        let selection = self.shared.selection();
+        if selection.mode != Mode::TrackPlay {
+            return;
+        }
+        self.measure = measure;
+        if measure < self.shared.memory.track_len(self.bank, selection.track) {
+            self.pattern = self.shared.memory.measure(self.bank, selection.track, measure);
+        } else {
+            self.stop();
+        }
+    }
+
+    fn stop(&mut self) {
+        self.running = false;
+        self.shared.set_running(false);
+        let track = self.shared.selection().track;
+        if self.shared.memory.track_len(self.bank, track) > 0 {
+            self.pattern = self.shared.memory.measure(self.bank, track, 0);
+        }
+        self.measure = 0;
+        self.step = 0;
+        self.tick = 0;
+    }
+
+    fn clock_tick(&mut self) {
+        let selection = self.shared.selection();
+        if self.tick == 0 {
+            self.settings = self.shared.memory.settings(self.bank, self.pattern);
+            self.note_tick = shuffle_ticks(self.settings, self.step);
+            self.shared.playhead.store(self.step as u8, Ordering::Relaxed);
+            self.shared.playing.store(self.pattern as u8, Ordering::Relaxed);
+            self.shared.measure.store(self.measure as u16, Ordering::Relaxed);
+        }
+        if self.tick == self.note_tick {
+            self.play_step();
+        }
+        if self.beat_tick == 0 && self.shared.guide() && selection.mode == Mode::PatternWrite {
+            let volts = self.accent_volts(false, false);
+            trigger(&mut self.voices, &TRACKS[RIM_SHOT], volts);
+        }
+        self.beat_tick = (self.beat_tick + 1) % TICKS_PER_QUARTER;
+        self.tick += 1;
+        if self.tick >= step_ticks(self.settings.scale) {
+            self.tick = 0;
+            self.step += 1;
+            if self.step >= self.shared.memory.settings(self.bank, self.pattern).last_step {
+                self.step = 0;
+                self.next_measure(selection);
+            }
+        }
+    }
+
+    /// The pattern after a bar: the rest of a chain, then the next measure of a track or the next
+    /// pattern of the selected block, so a new selection starts on the next bar (p.14).
+    fn next_measure(&mut self, selection: Selection) {
+        let in_chain = self.settings.chained && selection.mode != Mode::PatternWrite;
+        if in_chain && (self.pattern + 1) % PATTERNS_PER_GROUP != 0 {
+            self.pattern += 1;
+            return;
+        }
+        match selection.mode {
+            Mode::TrackPlay => {
+                let next = self.measure + 1;
+                let end = self.shared.memory.track_len(self.bank, selection.track);
+                self.go_to_measure(if next >= end && self.shared.cycle() { 0 } else { next });
+            }
+            _ => {
+                let within = self.bank == selection.bank && (selection.first..selection.last).contains(&self.pattern);
+                self.bank = selection.bank;
+                self.pattern = if within { self.pattern + 1 } else { selection.first };
+            }
+        }
+    }
+
+    fn play_step(&mut self) {
+        let memory = &self.shared.memory;
+        let total = memory.note(self.bank, self.pattern, TOTAL_ACCENT, self.step).on;
+        let flam_samples = (FLAM_MS[self.settings.flam - 1] * self.sample_rate / 1000.0).round() as u32;
+        let grace = self.accent_volts(false, false);
+        for (index, track) in TRACKS.iter().enumerate() {
+            let note = memory.note(self.bank, self.pattern, index, self.step);
+            if !note.on {
+                continue;
+            }
+            let volts = self.accent_volts(total, note.accent);
+            if note.flam && index < FLAMMABLE {
+                trigger(&mut self.voices, track, grace);
+                self.flams[index] = Some((flam_samples, volts));
+            } else {
+                trigger(&mut self.voices, track, volts);
+            }
+        }
+    }
+
+    fn play_flams(&mut self) {
+        for (index, flam) in self.flams.iter_mut().enumerate() {
+            if let Some((samples, volts)) = flam {
+                if *samples == 0 {
+                    trigger(&mut self.voices, &TRACKS[index], *volts);
+                    *flam = None;
+                } else {
+                    *samples -= 1;
+                }
+            }
+        }
+    }
+
+    /// Hand-played main keys; in tap write they are also written on the nearest step (p.14).
     fn trigger_pads(&mut self) {
         let hits = self.shared.pad_hits.swap(0, Ordering::Relaxed);
-        let accent = self.accent_volts(false);
+        let selection = self.shared.selection();
+        let writing = self.running && self.shared.tap_write() && selection.mode == Mode::PatternWrite;
+        let late = 2 * self.tick >= step_ticks(self.settings.scale);
+        let step = if late { (self.step + 1) % self.settings.last_step } else { self.step };
         for (index, track) in TRACKS.iter().enumerate() {
-            if hits & (1 << index) != 0 {
-                trigger(&mut self.voices, track, accent);
+            if hits & (1 << index) == 0 {
+                continue;
+            }
+            let accent = hits & (1 << (16 + index)) != 0;
+            let volts = self.accent_volts(false, accent);
+            trigger(&mut self.voices, track, volts);
+            if writing {
+                let note = Note { on: true, accent: accent && ACCENTABLE.contains(&index), flam: false };
+                self.shared.memory.set_note(self.bank, self.pattern, index, step, note);
             }
         }
     }
 
-    fn accent_volts(&self, accented: bool) -> f64 {
-        let code = if accented {
+    /// Accent DAC volts: TOTAL ACCENT on an accented step, the fixed instrument accent, whichever is higher.
+    fn accent_volts(&self, total: bool, instrument: bool) -> f64 {
+        let mut code = if total {
             let (low, high) = ACCENTED_CODES;
             low + ((high - low) as f32 * self.shared.total_accent()).round() as u8
         } else {
             NORMAL_ACCENT_CODE
         };
+        if instrument {
+            code = code.max(INSTRUMENT_ACCENT_CODE);
+        }
         accent_dac_volts(code)
     }
 
@@ -306,6 +598,11 @@ mod tests {
 
     use super::*;
 
+    const BD: usize = 0;
+    const SD: usize = 1;
+    const CP: usize = 6;
+    const ON: Note = Note { on: true, accent: false, flam: false };
+
     /// Records the sample index and accent level of every hit.
     struct Probe {
         clock: usize,
@@ -323,19 +620,35 @@ mod tests {
         }
     }
 
-    /// A machine whose bass drum slot records hits; returns them after `seconds` of playback.
-    fn play_bass_drum(shared: Arc<Shared>, seconds: f64) -> Vec<(usize, f64)> {
-        let hits = Arc::new(Mutex::new(Vec::new()));
-        let voices = (0..VOICE_COUNT)
-            .map(|section| {
-                let log = if section == 0 { hits.clone() } else { Arc::new(Mutex::new(Vec::new())) };
-                Box::new(Probe { clock: 0, hits: log }) as Box<dyn Voice>
-            })
-            .collect();
+    /// Hits of every voice circuit after `seconds` of playback at 48 kHz.
+    fn play(shared: &Arc<Shared>, seconds: f64) -> Vec<Vec<(usize, f64)>> {
+        let logs: Vec<_> = (0..VOICE_COUNT).map(|_| Arc::new(Mutex::new(Vec::new()))).collect();
+        let voices = logs.iter().map(|log| Box::new(Probe { clock: 0, hits: log.clone() }) as Box<dyn Voice>).collect();
         let mut machine = Machine::new(48_000.0, shared.clone(), voices);
         shared.set_running(true);
         machine.render(&mut vec![0.0; (48_000.0 * seconds) as usize]);
-        hits.lock().unwrap().clone()
+        logs.iter().map(|log| log.lock().unwrap().clone()).collect()
+    }
+
+    fn times(hits: &[(usize, f64)]) -> Vec<usize> {
+        hits.iter().map(|h| h.0).collect()
+    }
+
+    fn play_bass_drum(shared: Arc<Shared>, seconds: f64) -> Vec<(usize, f64)> {
+        play(&shared, seconds)[0].clone()
+    }
+
+    /// A shared state at 120 BPM, where a tick is 250 samples and a 16th 6000.
+    fn at_120() -> Arc<Shared> {
+        let shared = Arc::new(Shared::default());
+        shared.set_tempo(120.0);
+        shared
+    }
+
+    fn set(shared: &Shared, id: PatternId, change: impl FnOnce(&mut Settings)) {
+        let mut settings = shared.memory().settings(0, id);
+        change(&mut settings);
+        shared.memory().set_settings(0, id, settings);
     }
 
     #[test]
@@ -374,5 +687,159 @@ mod tests {
         let hits = play_bass_drum(shared, 2.1);
 
         assert_eq!(hits.iter().map(|h| h.0).collect::<Vec<_>>(), vec![0, 96_000]);
+    }
+
+    #[test]
+    fn an_instrument_accent_sounds_at_its_fixed_level_unless_total_accent_is_higher() {
+        let shared = at_120();
+        shared.set_total_accent(1.0);
+        let accented = Note { on: true, accent: true, flam: false };
+        shared.memory().set_note(0, 0, BD, 0, accented);
+        shared.memory().set_note(0, 0, BD, 1, accented);
+        shared.toggle_accent(1);
+
+        let hits = play(&shared, 0.2)[0].clone();
+
+        assert_eq!(hits.iter().map(|h| h.1).collect::<Vec<_>>(), vec![accent_dac_volts(34), accent_dac_volts(47)]);
+    }
+
+    #[test]
+    fn shuffle_delays_every_second_sixteenth_by_two_ticks_per_level() {
+        let shared = at_120();
+        (0..4).for_each(|step| shared.toggle_step(BD, step));
+        set(&shared, 0, |s| s.shuffle = 4);
+
+        let hits = play(&shared, 0.5)[0].clone();
+
+        assert_eq!(times(&hits), vec![0, 6000 + 1500, 12_000, 18_000 + 1500]);
+    }
+
+    #[test]
+    fn the_thirty_second_scale_pairs_shuffle_levels() {
+        let delays: Vec<usize> = [3, 4, 7]
+            .into_iter()
+            .map(|level| {
+                let shared = at_120();
+                (0..2).for_each(|step| shared.toggle_step(BD, step));
+                set(&shared, 0, |s| (s.scale, s.shuffle) = (Scale::ThirtySecond, level));
+                play(&shared, 0.15)[0][1].0 - 3000
+            })
+            .collect();
+
+        assert_eq!(delays, vec![500, 500, 1500]);
+    }
+
+    #[test]
+    fn each_scale_sets_the_step_length_and_triplets_ignore_shuffle() {
+        let second_step: Vec<usize> = [Scale::Sixteenth, Scale::ThirtySecond, Scale::EighthTriplet, Scale::SixteenthTriplet]
+            .into_iter()
+            .map(|scale| {
+                let shared = at_120();
+                (0..2).for_each(|step| shared.toggle_step(BD, step));
+                set(&shared, 0, |s| s.scale = scale);
+                if scale != Scale::Sixteenth {
+                    set(&shared, 0, |s| s.shuffle = 7);
+                }
+                play(&shared, 0.2)[0][1].0
+            })
+            .collect();
+
+        assert_eq!(second_step, vec![6000, 3000 + 1500, 8000, 4000]);
+    }
+
+    #[test]
+    fn the_last_step_ends_the_bar() {
+        let shared = at_120();
+        shared.toggle_step(BD, 0);
+        set(&shared, 0, |s| s.last_step = 5);
+
+        let hits = play(&shared, 1.3)[0].clone();
+
+        assert_eq!(times(&hits), vec![0, 30_000, 60_000]);
+    }
+
+    #[test]
+    fn a_flam_sounds_a_normal_hit_on_the_step_and_the_accented_hit_after_its_interval() {
+        let shared = at_120();
+        shared.memory().set_note(0, 0, BD, 0, Note { on: true, accent: true, flam: true });
+        set(&shared, 0, |s| s.flam = 4);
+
+        let hits = play(&shared, 0.1)[0].clone();
+
+        // Interval 4 is 12 ms, 576 samples.
+        assert_eq!(hits, vec![(0, accent_dac_volts(10)), (576, accent_dac_volts(34))]);
+    }
+
+    #[test]
+    fn a_block_plays_its_patterns_in_order_then_repeats() {
+        let shared = at_120();
+        for (id, lane) in [(0, BD), (1, SD), (2, CP)] {
+            shared.memory().set_note(0, id, lane, 0, ON);
+        }
+        shared.select(Selection { first: 0, last: 2, ..Selection::default() });
+
+        let hits = play(&shared, 6.1);
+
+        assert_eq!((times(&hits[0]), times(&hits[1]), times(&hits[4])), (vec![0, 288_000], vec![96_000], vec![192_000]));
+    }
+
+    #[test]
+    fn selecting_a_chained_pattern_plays_its_whole_chain() {
+        let shared = at_120();
+        shared.memory().set_note(0, 3, BD, 0, ON);
+        shared.memory().set_note(0, 4, SD, 0, ON);
+        shared.memory().chain(0, 3, 4);
+        shared.select(Selection { first: 3, last: 3, ..Selection::default() });
+
+        let hits = play(&shared, 4.1);
+
+        assert_eq!((times(&hits[0]), times(&hits[1])), (vec![0, 192_000], vec![96_000]));
+    }
+
+    #[test]
+    fn a_new_pattern_starts_at_the_next_bar() {
+        let shared = at_120();
+        shared.memory().set_note(0, 0, BD, 0, ON);
+        shared.memory().set_note(0, 1, SD, 0, ON);
+        let logs: Vec<_> = (0..VOICE_COUNT).map(|_| Arc::new(Mutex::new(Vec::new()))).collect();
+        let voices = logs.iter().map(|log| Box::new(Probe { clock: 0, hits: log.clone() }) as Box<dyn Voice>).collect();
+        let mut machine = Machine::new(48_000.0, shared.clone(), voices);
+        shared.set_running(true);
+
+        machine.render(&mut vec![0.0; 20_000]);
+        shared.select(Selection { first: 1, last: 1, ..Selection::default() });
+        machine.render(&mut vec![0.0; 100_000]);
+
+        assert_eq!(times(&logs[1].lock().unwrap()), vec![96_000]);
+    }
+
+    #[test]
+    fn a_track_plays_its_measures_then_stops() {
+        let shared = at_120();
+        shared.memory().set_note(0, 0, BD, 0, ON);
+        shared.memory().set_note(0, 1, SD, 0, ON);
+        for (measure, id) in [1, 0, 1].into_iter().enumerate() {
+            shared.memory().enter_measure(0, 2, measure, id);
+        }
+        shared.select(Selection { mode: Mode::TrackPlay, track: 2, ..Selection::default() });
+        shared.start();
+
+        let hits = play(&shared, 8.1);
+
+        assert_eq!((times(&hits[0]), times(&hits[1])), (vec![96_000], vec![0, 192_000]));
+        assert!(!shared.running());
+    }
+
+    #[test]
+    fn a_cycling_track_starts_over_after_its_last_measure() {
+        let shared = at_120();
+        shared.memory().set_note(0, 0, BD, 0, ON);
+        shared.memory().enter_measure(0, 0, 0, 0);
+        shared.select(Selection { mode: Mode::TrackPlay, ..Selection::default() });
+        shared.set_cycle(true);
+
+        let hits = play(&shared, 4.1);
+
+        assert_eq!(times(&hits[0]), vec![0, 96_000, 192_000]);
     }
 }
