@@ -18,6 +18,8 @@ const PNP_IS: f64 = 1e-14;
 const PNP_BF: f64 = 250.0;
 const PNP_VAF: f64 = 80.0;
 const TRIG_SECONDS: f64 = 2e-3;
+/// IC29's resistor ladder tap for comparators b and c.
+const LADDER: f64 = -RAIL / 3.0;
 /// The Q40 reset (R223·C65, ~155 µs) and the C63 hold (R225·C63, ~220 µs) span a few 48 kHz samples.
 const SUBSTEPS: usize = 8;
 
@@ -89,6 +91,7 @@ pub struct HandClap {
     buffer: f64,
     trig_left: u32,
     generator: Generator,
+    q38: Q38,
     filters: Trapezoid<5, 1>,
     ota_load: Trapezoid<1, 1>,
     c59: f64,
@@ -111,7 +114,8 @@ impl HandClap {
             level: 0.5,
             buffer: accent_buffer(accent_dac_volts(10)),
             trig_left: 0,
-            generator: Generator::at_rest(),
+            generator: Generator::at_rest(h / SUBSTEPS as f64),
+            q38: Q38::new(),
             filters,
             ota_load: Trapezoid::new(&ota_a, &ota_b, h),
             c59: 0.0,
@@ -157,12 +161,8 @@ impl Voice for HandClap {
         self.c59 -= h * r233_current / C59;
         self.c61 += h * (r233_current - self.q37.base_current) / C61;
 
-        let sub_h = h / SUBSTEPS as f64;
-        let c40 = (0..SUBSTEPS)
-            .map(|_| self.generator.step(gate, sub_h))
-            .sum::<f64>()
-            / SUBSTEPS as f64;
-        let abc = abc_current(self.buffer, c40);
+        let c40 = self.generator.sample(gate);
+        let abc = self.q38.abc_current(self.buffer, c40);
 
         self.filters.step([noise]);
         let [x, y, c56, _, m] = self.filters.state;
@@ -192,7 +192,15 @@ fn accent_buffer(dac_volts: f64) -> f64 {
 /// IC29 a–d with C62, C63, C64, C65 and Q40. Comparators are open collectors to −15 V, decided
 /// from the previous substep's inputs; Q40 has a fixed VBE and saturates through R223.
 struct Generator {
+    h: f64,
+    sinking_decay: f64,
+    free_decay: f64,
+    /// The sample's mean Q40 collector once a gate-free sample left every node but `oa` unchanged:
+    /// `oa` then only relaxes toward 0 V, above comparator b's threshold, so the substeps repeat.
+    settled: Option<f64>,
     oa: f64,
+    /// D54's drop.
+    d54: f64,
     ob: f64,
     od: f64,
     v63: f64,
@@ -203,10 +211,15 @@ struct Generator {
 impl Generator {
     /// Comparator d sinking with Q40 off. ENV1 sits at d's threshold (p = 0 V), held 1 mV below it
     /// as D54's reverse leakage does in ngspice; the AN6912's offset decides it on a real board.
-    fn at_rest() -> Self {
+    fn at_rest(h: f64) -> Self {
         let env1 = -1e-3;
         Self {
+            h,
+            sinking_decay: (-h / (SINK_OHMS * R229 / (SINK_OHMS + R229) * C62)).exp(),
+            free_decay: (-h / (R229 * C62)).exp(),
+            settled: None,
             oa: 0.0,
+            d54: 0.5,
             ob: 0.0,
             od: -RAIL,
             v63: env1 + RAIL,
@@ -215,21 +228,39 @@ impl Generator {
         }
     }
 
-    /// Advances one substep; returns Q40's collector (the R224 end).
-    fn step(&mut self, a_sinks: bool, h: f64) -> f64 {
-        let (target, tau) = if a_sinks {
-            (
-                -RAIL * R229 / (R229 + SINK_OHMS),
-                SINK_OHMS * R229 / (SINK_OHMS + R229) * C62,
-            )
+    /// Advances one sample; returns Q40's collector (the R224 end) averaged over the substeps.
+    fn sample(&mut self, a_sinks: bool) -> f64 {
+        if let (false, Some(c40)) = (a_sinks, self.settled) {
+            for _ in 0..SUBSTEPS {
+                self.oa *= self.free_decay;
+            }
+            return c40;
+        }
+        let may_settle = !a_sinks && self.oa >= LADDER;
+        let before = self.nodes();
+        let c40 = (0..SUBSTEPS).map(|_| self.step(a_sinks)).sum::<f64>() / SUBSTEPS as f64;
+        self.settled = (may_settle && before == self.nodes()).then_some(c40);
+        c40
+    }
+
+    fn nodes(&self) -> [u64; 5] {
+        [self.ob, self.od, self.v63, self.v64, self.env1].map(f64::to_bits)
+    }
+
+    fn step(&mut self, a_sinks: bool) -> f64 {
+        const DIVIDER: f64 = R228 / (R227 + R228);
+        const C40_PER_ENV1: f64 = G223 / (G223 + 1.0 / (R224 + R238));
+        const C40_PER_IB: f64 = NPN_BF / (G223 + 1.0 / (R224 + R238));
+        let h = self.h;
+        self.oa = if a_sinks {
+            let target = -RAIL * R229 / (R229 + SINK_OHMS);
+            target + (self.oa - target) * self.sinking_decay
         } else {
-            (0.0, R229 * C62)
+            self.oa * self.free_decay
         };
-        self.oa = target + (self.oa - target) * (-h / tau).exp();
-        let ladder = -RAIL / 3.0;
-        let b_sinks = self.oa < ladder;
-        let c_sinks = self.ob > ladder;
-        let d_sinks = self.ob * R228 / (R227 + R228) > self.od + self.v63;
+        let b_sinks = self.oa < LADDER;
+        let c_sinks = self.ob > LADDER;
+        let d_sinks = self.ob * DIVIDER > self.od + self.v63;
 
         let mut nodes = self.solve(b_sinks, d_sinks);
         if nodes.ob - self.v64 < -RAIL - D55_DROP {
@@ -243,22 +274,19 @@ impl Generator {
             base_current,
         } = nodes;
 
-        let g2438 = 1.0 / (R224 + R238);
         let c40 = match base_current {
-            Some(ib) => {
-                ((self.env1 / R223 - NPN_BF * ib) / (1.0 / R223 + g2438)).max(-RAIL + VCE_SAT)
-            }
-            None => self.env1 / R223 / (1.0 / R223 + g2438),
+            Some(ib) => (self.env1 * C40_PER_ENV1 - ib * C40_PER_IB).max(-RAIL + VCE_SAT),
+            None => self.env1 * C40_PER_ENV1,
         };
         let d54 = if c_sinks {
             0.0
         } else {
-            diode_series_current(-self.env1, R220)
+            diode_series_current(-self.env1, R220, &mut self.d54)
         };
-        let r225_current = (self.env1 - od - self.v63) / R225;
-        self.env1 += h * (d54 - (self.env1 - c40) / R223 - r225_current) / C65;
-        self.v63 += h * r225_current / C63;
-        self.v64 += h * (ob - self.v64 - b40) / (R226 * C64);
+        let r225_current = (self.env1 - od - self.v63) * G225;
+        self.env1 += h * (d54 - (self.env1 - c40) * G223 - r225_current) * (1.0 / C65);
+        self.v63 += h * r225_current * (1.0 / C63);
+        self.v64 += h * (ob - self.v64 - b40) * (1.0 / (R226 * C64));
         self.ob = ob;
         self.od = od;
         c40
@@ -267,20 +295,17 @@ impl Generator {
     /// Nodes ob, od and Q40's base, linear once the comparators and Q40 are set: Q40 off first,
     /// clamped at VBE if its base would rise past it.
     fn solve(&self, b_sinks: bool, d_sinks: bool) -> Nodes {
+        let [inv_a1, inv_a2, inv_den] = LADDER_INVERSES[b_sinks as usize][d_sinks as usize];
         let gb = if b_sinks { 1.0 / SINK_OHMS } else { 0.0 };
         let gd = if d_sinks { 1.0 / SINK_OHMS } else { 0.0 };
-        let (g221, g226) = (1.0 / R221, 1.0 / R226);
-        let a1 = gb + 1.0 / (R227 + R228) + g226;
-        let k1 = -gb * RAIL + self.v64 * g226;
-        let a2 = gd + 1.0 / R222 + g221 + 1.0 / R225;
-        let k2 = -gd * RAIL + (self.env1 - self.v63) / R225;
-        let free = (-self.v64 * g226 + g226 * k1 / a1 + g221 * k2 / a2)
-            / (g221 + g226 - g226 * g226 / a1 - g221 * g221 / a2);
+        let k1 = -gb * RAIL + self.v64 * G226;
+        let k2 = -gd * RAIL + (self.env1 - self.v63) * G225;
+        let free = (-self.v64 * G226 + G226 * k1 * inv_a1 + G221 * k2 * inv_a2) * inv_den;
         let on = free > -RAIL + VBE;
         let b40 = if on { -RAIL + VBE } else { free };
-        let ob = (k1 + g226 * b40) / a1;
-        let od = (k2 + g221 * b40) / a2;
-        let base_current = on.then(|| (od - b40) * g221 + (ob - self.v64 - b40) * g226);
+        let ob = (k1 + G226 * b40) * inv_a1;
+        let od = (k2 + G221 * b40) * inv_a2;
+        let base_current = on.then(|| (od - b40) * G221 + (ob - self.v64 - b40) * G226);
         Nodes {
             ob,
             od,
@@ -290,6 +315,29 @@ impl Generator {
     }
 }
 
+const G221: f64 = 1.0 / R221;
+const G223: f64 = 1.0 / R223;
+const G225: f64 = 1.0 / R225;
+const G226: f64 = 1.0 / R226;
+
+/// `Generator::solve`'s 1/a1, 1/a2 and free-base denominator inverse, by comparators b and d.
+const LADDER_INVERSES: [[[f64; 3]; 2]; 2] = [
+    [ladder_inverses(false, false), ladder_inverses(false, true)],
+    [ladder_inverses(true, false), ladder_inverses(true, true)],
+];
+
+const fn ladder_inverses(b_sinks: bool, d_sinks: bool) -> [f64; 3] {
+    let gb = if b_sinks { 1.0 / SINK_OHMS } else { 0.0 };
+    let gd = if d_sinks { 1.0 / SINK_OHMS } else { 0.0 };
+    let a1 = gb + 1.0 / (R227 + R228) + G226;
+    let a2 = gd + 1.0 / R222 + G221 + G225;
+    [
+        1.0 / a1,
+        1.0 / a2,
+        1.0 / (G221 + G226 - G226 * G226 / a1 - G221 * G221 / a2),
+    ]
+}
+
 struct Nodes {
     ob: f64,
     od: f64,
@@ -297,43 +345,72 @@ struct Nodes {
     base_current: Option<f64>,
 }
 
-/// Q38a's collector current: R235's current from IC26a split between ENV1's side (R224/R238)
-/// and TM's (R494/R230), with base currents and the Early effect.
-fn abc_current(buffer: f64, c40: f64) -> f64 {
-    let (left, left_ohms) = (c40 * R238 / (R224 + R238), R224 * R238 / (R224 + R238));
-    let wiper_ohms = TM_OHMS * TM * (1.0 - TM);
-    let wiper_side = R494 + wiper_ohms;
-    let (right, right_ohms) = (
-        -RAIL * (1.0 - TM) * R230 / (R230 + wiper_side),
-        R230 * wiper_side / (R230 + wiper_side),
-    );
-    let (mut bl, mut br) = (left, right);
-    let mut ve = bl.min(br) + 0.6;
-    let mut collector = 0.0;
-    for _ in 0..4 {
-        for _ in 0..30 {
-            let (il, ir) = (
-                PNP_IS * ((ve - bl) / VT).exp(),
-                PNP_IS * ((ve - br) / VT).exp(),
+/// Q38 pair: R235's current from IC26a split between ENV1's side (R224/R238) and TM's
+/// (R494/R230), with base currents and the Early effect. Unknowns are the two VBEs, warm-started
+/// from the previous sample.
+struct Q38 {
+    vbe_left: f64,
+    vbe_right: f64,
+    /// (buffer, c40, collector) of the last solve: both inputs hold still once the voice is idle.
+    last: (f64, f64, f64),
+}
+
+impl Q38 {
+    fn new() -> Self {
+        Self {
+            vbe_left: 0.6,
+            vbe_right: 0.6,
+            last: (f64::NAN, f64::NAN, 0.0),
+        }
+    }
+
+    /// Q38a's collector current.
+    fn abc_current(&mut self, buffer: f64, c40: f64) -> f64 {
+        if (buffer, c40) == (self.last.0, self.last.1) {
+            return self.last.2;
+        }
+        const INV_VT: f64 = 1.0 / VT;
+        const INV_BF: f64 = 1.0 / PNP_BF;
+        const INV_VAF: f64 = 1.0 / PNP_VAF;
+        const G235: f64 = 1.0 / R235;
+        const LEFT_OHMS: f64 = R224 * R238 / (R224 + R238);
+        const WIPER_SIDE: f64 = R494 + TM_OHMS * TM * (1.0 - TM);
+        const RIGHT: f64 = -RAIL * (1.0 - TM) * R230 / (R230 + WIPER_SIDE);
+        const RIGHT_OHMS: f64 = R230 * WIPER_SIDE / (R230 + WIPER_SIDE);
+        let left = c40 * (R238 / (R224 + R238));
+        let (mut ul, mut ur) = (self.vbe_left, self.vbe_right);
+        let mut collector = 0.0;
+        for _ in 0..40 {
+            let (il, ir) = (PNP_IS * (ul * INV_VT).exp(), PNP_IS * (ur * INV_VT).exp());
+            let (bl, br) = (left + LEFT_OHMS * INV_BF * il, RIGHT + RIGHT_OHMS * INV_BF * ir);
+            let (kl, kr) = (1.0 + (bl - ABC_PIN) * INV_VAF, 1.0 + (br + RAIL) * INV_VAF);
+            collector = il * kl;
+            let ve = bl + ul;
+            // Both emitters share one node; R235 feeds them.
+            let g1 = ve - br - ur;
+            let g2 = (buffer - ve) * G235 - il * (kl + INV_BF) - ir * (kr + INV_BF);
+            let (dbl, dbr) = (
+                LEFT_OHMS * INV_BF * INV_VT * il,
+                RIGHT_OHMS * INV_BF * INV_VT * ir,
             );
-            let emitter = il * (1.0 + (bl - ABC_PIN) / PNP_VAF + 1.0 / PNP_BF)
-                + ir * (1.0 + (br + RAIL) / PNP_VAF + 1.0 / PNP_BF);
-            let f = (buffer - ve) / R235 - emitter;
-            let step = (f / (1.0 / R235 + emitter / VT)).clamp(-0.05, 0.05);
-            ve += step;
-            if step.abs() < 1e-9 {
+            let (j11, j12) = (1.0 + dbl, -(1.0 + dbr));
+            let (j21, j22) = (
+                -(1.0 + dbl) * G235 - il * INV_VT * (kl + INV_BF) - il * dbl * INV_VAF,
+                -ir * INV_VT * (kr + INV_BF) - ir * dbr * INV_VAF,
+            );
+            let inv_det = 1.0 / (j11 * j22 - j12 * j21);
+            let dl = ((g1 * j22 - g2 * j12) * inv_det).clamp(-0.05, 0.05);
+            let dr = ((g2 * j11 - g1 * j21) * inv_det).clamp(-0.05, 0.05);
+            ul -= dl;
+            ur -= dr;
+            if dl.abs() < 1e-9 && dr.abs() < 1e-9 {
                 break;
             }
         }
-        let (il, ir) = (
-            PNP_IS * ((ve - bl) / VT).exp(),
-            PNP_IS * ((ve - br) / VT).exp(),
-        );
-        collector = il * (1.0 + (bl - ABC_PIN) / PNP_VAF);
-        bl = left + left_ohms * il / PNP_BF;
-        br = right + right_ohms * ir / PNP_BF;
+        (self.vbe_left, self.vbe_right) = (ul, ur);
+        self.last = (buffer, c40, collector);
+        collector
     }
-    collector
 }
 
 // States: C42 (= band-pass input node, the inverting input being a virtual ground), C43, C56, C55, C57.
