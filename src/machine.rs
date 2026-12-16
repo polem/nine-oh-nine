@@ -11,15 +11,15 @@ use crate::snare::Snare;
 use crate::tom::Toms;
 use crate::noise::NoiseGenerator;
 use crate::rom_voice::{CRASH_STAND_IN, Cymbal, HiHat, RIDE_STAND_IN, Roms};
-use crate::voice::Voice;
+use crate::voice::{Voice, accent_dac_volts};
 
 pub const STEPS: usize = 16;
 /// Voice output volts that map to digital full scale.
 const VOLTS_AT_FULL_SCALE: f64 = 5.0;
-/// The accent DAC and gate (RM0621, Q2/Q4/Q5 on p.11) are not traced: an unaccented step gets the base
-/// level and TOTAL ACCENT adds up to the range on accented steps. The BD was validated at 10 V.
-const ACCENT_BASE_VOLTS: f64 = 6.0;
-const ACCENT_RANGE_VOLTS: f64 = 6.0;
+/// Accent DAC codes (Lemus model docs): every step gets the normal code; an accented step gets a code
+/// from the low to the high accent code, set by TOTAL ACCENT.
+const NORMAL_ACCENT_CODE: u8 = 10;
+const ACCENTED_CODES: (u8, u8) = (21, 47);
 
 pub struct Track {
     pub name: &'static str,
@@ -29,21 +29,24 @@ pub struct Track {
 
 pub struct Section {
     pub name: &'static str,
+    /// Index into [`voices`], and the first of this section's knobs on that voice.
+    pub voice: usize,
+    pub first_knob: usize,
     pub knobs: &'static [(&'static str, f32)],
 }
 
 /// Front-panel knob sections, one per voice circuit, with default positions.
 pub const SECTIONS: [Section; 10] = [
-    Section { name: "BASS DRUM", knobs: &[("TUNE", 0.5), ("LEVEL", 0.5), ("ATTACK", 1.0), ("DECAY", 0.75)] },
-    Section { name: "SNARE DRUM", knobs: &[("TUNE", 0.5), ("LEVEL", 0.5), ("TONE", 0.5), ("SNAPPY", 0.5)] },
-    Section { name: "LOW TOM", knobs: &[("TUNE", 0.5), ("LEVEL", 0.5), ("DECAY", 0.5)] },
-    Section { name: "MID TOM", knobs: &[("TUNE", 0.5), ("LEVEL", 0.5), ("DECAY", 0.5)] },
-    Section { name: "HI TOM", knobs: &[("TUNE", 0.5), ("LEVEL", 0.5), ("DECAY", 0.5)] },
-    Section { name: "RIM SHOT", knobs: &[("LEVEL", 0.5)] },
-    Section { name: "HAND CLAP", knobs: &[("LEVEL", 0.5)] },
-    Section { name: "HI-HAT", knobs: &[("LEVEL", 0.5), ("CH DECAY", 0.5), ("OH DECAY", 0.5)] },
-    Section { name: "CRASH", knobs: &[("LEVEL", 0.5), ("TUNE", 0.5)] },
-    Section { name: "RIDE", knobs: &[("LEVEL", 0.5), ("TUNE", 0.5)] },
+    Section { name: "BASS DRUM", voice: 0, first_knob: 0, knobs: &[("TUNE", 0.5), ("LEVEL", 0.5), ("ATTACK", 1.0), ("DECAY", 0.75)] },
+    Section { name: "SNARE DRUM", voice: 1, first_knob: 0, knobs: &[("TUNE", 0.5), ("LEVEL", 0.5), ("TONE", 0.5), ("SNAPPY", 0.5)] },
+    Section { name: "LOW TOM", voice: 2, first_knob: 0, knobs: &[("TUNE", 0.5), ("LEVEL", 0.5), ("DECAY", 0.5)] },
+    Section { name: "MID TOM", voice: 2, first_knob: 3, knobs: &[("TUNE", 0.5), ("LEVEL", 0.5), ("DECAY", 0.5)] },
+    Section { name: "HI TOM", voice: 2, first_knob: 6, knobs: &[("TUNE", 0.5), ("LEVEL", 0.5), ("DECAY", 0.5)] },
+    Section { name: "RIM SHOT", voice: 3, first_knob: 0, knobs: &[("LEVEL", 0.5)] },
+    Section { name: "HAND CLAP", voice: 4, first_knob: 0, knobs: &[("LEVEL", 0.5)] },
+    Section { name: "HI-HAT", voice: 5, first_knob: 0, knobs: &[("LEVEL", 0.5), ("CH DECAY", 0.5), ("OH DECAY", 0.5)] },
+    Section { name: "CRASH", voice: 6, first_knob: 0, knobs: &[("LEVEL", 0.5), ("TUNE", 0.5)] },
+    Section { name: "RIDE", voice: 7, first_knob: 0, knobs: &[("LEVEL", 0.5), ("TUNE", 0.5)] },
 ];
 
 /// Sequencer tracks; closed and open hi-hat share the HI-HAT circuit.
@@ -51,14 +54,14 @@ pub const TRACKS: [Track; 11] = [
     Track { name: "BD", voice: 0, variant: 0 },
     Track { name: "SD", voice: 1, variant: 0 },
     Track { name: "LT", voice: 2, variant: 0 },
-    Track { name: "MT", voice: 3, variant: 0 },
-    Track { name: "HT", voice: 4, variant: 0 },
-    Track { name: "RS", voice: 5, variant: 0 },
-    Track { name: "CP", voice: 6, variant: 0 },
-    Track { name: "CH", voice: 7, variant: 0 },
-    Track { name: "OH", voice: 7, variant: 1 },
-    Track { name: "CR", voice: 8, variant: 0 },
-    Track { name: "RD", voice: 9, variant: 0 },
+    Track { name: "MT", voice: 2, variant: 1 },
+    Track { name: "HT", voice: 2, variant: 2 },
+    Track { name: "RS", voice: 3, variant: 0 },
+    Track { name: "CP", voice: 4, variant: 0 },
+    Track { name: "CH", voice: 5, variant: 0 },
+    Track { name: "OH", voice: 5, variant: 1 },
+    Track { name: "CR", voice: 6, variant: 0 },
+    Track { name: "RD", voice: 7, variant: 0 },
 ];
 
 fn knob_offset(section: usize) -> usize {
@@ -169,12 +172,12 @@ impl Shared {
 }
 
 /// The voice circuits in [`SECTIONS`] order.
+const VOICE_COUNT: usize = 8;
+
 pub fn voices(sample_rate: f64, roms: Roms) -> Vec<Box<dyn Voice>> {
     vec![
         Box::new(BassDrum::new(sample_rate, Knobs::default())),
         Box::new(Snare::new(sample_rate)),
-        Box::new(Toms::new(sample_rate)),
-        Box::new(Toms::new(sample_rate)),
         Box::new(Toms::new(sample_rate)),
         Box::new(RimShot::new(sample_rate)),
         Box::new(HandClap::new(sample_rate)),
@@ -196,9 +199,9 @@ pub struct Machine {
 }
 
 impl Machine {
-    /// `voices` follow [`SECTIONS`] order.
+    /// `voices` is laid out as [`voices`] returns it: [`Section::voice`] and [`Track::voice`] index into it.
     pub fn new(sample_rate: f64, shared: Arc<Shared>, voices: Vec<Box<dyn Voice>>) -> Self {
-        assert_eq!(voices.len(), SECTIONS.len());
+        assert_eq!(voices.len(), VOICE_COUNT);
         Self {
             shared,
             voices,
@@ -259,17 +262,22 @@ impl Machine {
     }
 
     fn accent_volts(&self, accented: bool) -> f64 {
-        let boost = if accented { self.shared.total_accent() as f64 } else { 0.0 };
-        ACCENT_BASE_VOLTS + ACCENT_RANGE_VOLTS * boost
+        let code = if accented {
+            let (low, high) = ACCENTED_CODES;
+            low + ((high - low) as f32 * self.shared.total_accent()).round() as u8
+        } else {
+            NORMAL_ACCENT_CODE
+        };
+        accent_dac_volts(code)
     }
 
     fn apply_knobs(&mut self) {
-        for (section, voice) in self.voices.iter_mut().enumerate() {
-            for knob in 0..SECTIONS[section].knobs.len() {
+        for (section, spec) in SECTIONS.iter().enumerate() {
+            for knob in 0..spec.knobs.len() {
                 let index = knob_offset(section) + knob;
                 let position = load(&self.shared.knobs[index]);
                 if position != self.applied_knobs[index] {
-                    voice.set_knob(knob, position as f64);
+                    self.voices[spec.voice].set_knob(spec.first_knob + knob, position as f64);
                     self.applied_knobs[index] = position;
                 }
             }
@@ -303,7 +311,7 @@ mod tests {
     /// A machine whose bass drum slot records hits; returns them after `seconds` of playback.
     fn play_bass_drum(shared: Arc<Shared>, seconds: f64) -> Vec<(usize, f64)> {
         let hits = Arc::new(Mutex::new(Vec::new()));
-        let voices = (0..SECTIONS.len())
+        let voices = (0..VOICE_COUNT)
             .map(|section| {
                 let log = if section == 0 { hits.clone() } else { Arc::new(Mutex::new(Vec::new())) };
                 Box::new(Probe { clock: 0, hits: log }) as Box<dyn Voice>
@@ -339,7 +347,7 @@ mod tests {
 
         let hits = play_bass_drum(shared, 0.2);
 
-        assert_eq!(hits.iter().map(|h| h.1).collect::<Vec<_>>(), vec![6.0, 9.0]);
+        assert_eq!(hits.iter().map(|h| h.1).collect::<Vec<_>>(), vec![accent_dac_volts(10), accent_dac_volts(34)]);
     }
 
     #[test]
