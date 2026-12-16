@@ -4,6 +4,7 @@ mod linear;
 pub mod machine;
 pub mod noise;
 pub mod rim_shot;
+pub mod rom_voice;
 pub mod snare;
 pub mod tom;
 pub mod voice;

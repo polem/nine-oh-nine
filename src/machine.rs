@@ -6,6 +6,7 @@ use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU16, AtomicU32, Ordering};
 
 use crate::bass_drum::{BassDrum, Knobs};
 use crate::noise::NoiseGenerator;
+use crate::rom_voice::{Cymbal, HiHat, Roms};
 use crate::voice::Voice;
 
 pub const STEPS: usize = 16;
@@ -158,10 +159,19 @@ impl Shared {
 }
 
 /// The voice circuits in [`SECTIONS`] order. Sections without a model yet are silent.
-pub fn voices(sample_rate: f64) -> Vec<Box<dyn Voice>> {
-    let mut voices: Vec<Box<dyn Voice>> = vec![Box::new(BassDrum::new(sample_rate, Knobs::default()))];
-    voices.extend((1..SECTIONS.len()).map(|_| Box::new(Silent) as Box<dyn Voice>));
-    voices
+pub fn voices(sample_rate: f64, roms: Roms) -> Vec<Box<dyn Voice>> {
+    vec![
+        Box::new(BassDrum::new(sample_rate, Knobs::default())),
+        Box::new(Silent),
+        Box::new(Silent),
+        Box::new(Silent),
+        Box::new(Silent),
+        Box::new(Silent),
+        Box::new(Silent),
+        Box::new(HiHat::new(sample_rate, roms.hihat)),
+        Box::new(Cymbal::new(sample_rate, roms.crash)),
+        Box::new(Cymbal::new(sample_rate, roms.ride)),
+    ]
 }
 
 struct Silent;
