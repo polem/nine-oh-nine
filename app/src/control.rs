@@ -1,12 +1,13 @@
 //! Line commands read from the named pipe at $TR909_CONTROL, so a script can play the machine live:
 //! `row BD x...x...x...x...`, `accents ..x...x...x...x.`, `knob <section> <knob> <0..1>`,
-//! `tempo <bpm>`, `total <0..1>`, `volume <0..1>`, `hit <track>`, `start`, `stop`.
+//! `tempo <bpm>`, `total <0..1>`, `volume <0..1>`, `shuffle <1..7>`, `hit <track>`, `start`, `stop`.
 
 use std::fs::File;
 use std::io::{BufRead, BufReader};
 use std::sync::Arc;
 
 use tr909::machine::{STEPS, Shared, TRACKS};
+use tr909::memory::Settings;
 
 pub fn listen(shared: Arc<Shared>) {
     let Some(path) = std::env::var_os("TR909_CONTROL") else { return };
@@ -47,6 +48,11 @@ fn apply(shared: &Shared, line: &str) -> Result<(), String> {
         ["tempo", _] => shared.set_tempo(number(1)?),
         ["total", _] => shared.set_total_accent(number(1)?),
         ["volume", _] => shared.set_volume(number(1)?),
+        ["shuffle", _] => {
+            let s = shared.selection();
+            let settings = shared.memory().settings(s.bank, s.first);
+            shared.memory().set_settings(s.bank, s.first, Settings { shuffle: number(1)?.clamp(1.0, 7.0) as usize, ..settings });
+        }
         ["start"] => shared.start(),
         ["stop"] => shared.set_running(false),
         ["hit", track] => shared.hit(track_index(track)?, false),
