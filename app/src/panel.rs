@@ -4,10 +4,13 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::{
-    Bounds, Context, Div, ElementId, FontWeight, Hsla, MouseButton, MouseDownEvent, MouseMoveEvent, PathBuilder,
+    App, Bounds, ClickEvent, Context, Div, ElementId, FontWeight, Hsla, MouseButton, MouseDownEvent, MouseMoveEvent, PathBuilder,
     Pixels, Point, SharedString, Stateful, Window, canvas, div, point, prelude::*, px, rgb,
 };
 use tr909::machine::{STEPS, Shared};
+use tr909::memory::Scale;
+
+use crate::operation::{KEY_INSTRUMENT, Key, Led, Operator};
 
 const BODY: u32 = 0xe8e6e0;
 const CHEEK: u32 = 0xcbc6ba;
@@ -30,6 +33,7 @@ const LED_RED: u32 = 0xff2a14;
 const LED_ORANGE: u32 = 0xff5a2a;
 const LED_DARK: u32 = 0x3a3a58;
 const LED_DIM: u32 = 0x8f6f6a;
+const LED_DIM_RED: u32 = 0x9a2a26;
 const DISPLAY: u32 = 0x5c0a10;
 const DISPLAY_GHOST: u32 = 0x771a1c;
 const DISPLAY_LIT: u32 = 0xff3b2a;
@@ -76,9 +80,6 @@ const STRIP: [(&str, [Cell; 4]); 9] = [
     ("CYMBAL", [knob("LEVEL", 8, 0), knob("LEVEL", 9, 0), knob("CRASH  TUNE", 8, 1), knob("RIDE  TUNE", 9, 1)]),
 ];
 
-/// Track picked by each step key in INSTRUMENT SELECT mode (index into `machine::TRACKS`).
-const KEY_INSTRUMENT: [usize; STEPS] = [0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 6, 7, 8, 9, 10];
-const TRACK_NAMES: [&str; 11] = ["bd", "sd", "lt", "mt", "ht", "rs", "cp", "ch", "oh", "cr", "rd"];
 const KEY_FUNCTIONS: [&str; STEPS] =
     ["1", "2", "3", "4", "5", "6", "7", "8", "9", "0", "COPY", "INS", "DEL", "SAVE", "VERIFY", "LOAD"];
 const INSTRUMENT_LABELS: [&[&str]; 8] = [
@@ -91,19 +92,19 @@ const INSTRUMENT_LABELS: [&[&str]; 8] = [
     &["CLOSED", "OPEN", "CLOSED"],
     &["CRASH", "RIDE"],
 ];
-/// Scale bands above the step keys: key groups and the keys carrying a note.
-const SCALES: [(&[usize], &[usize]); 4] = [
-    (&[6, 6, 4], &[0, 2, 4, 6, 8, 10, 12, 14]),
-    (&[3, 3, 3, 3, 3, 1], &[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]),
-    (&[8, 8], &[0, 8]),
-    (&[4, 4, 4, 4], &[0, 4, 8, 12]),
+/// Scale bands above the step keys, top to bottom: the scale, key groups and the keys carrying a note.
+const SCALES: [(Scale, &[usize], &[usize]); 4] = [
+    (Scale::SixteenthTriplet, &[6, 6, 4], &[0, 2, 4, 6, 8, 10, 12, 14]),
+    (Scale::EighthTriplet, &[3, 3, 3, 3, 3, 1], &[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]),
+    (Scale::ThirtySecond, &[8, 8], &[0, 8]),
+    (Scale::Sixteenth, &[4, 4, 4, 4], &[0, 4, 8, 12]),
 ];
 
 struct SmallKey {
     id: &'static str,
     top: &'static [&'static str],
     bottom: &'static str,
-    lit: bool,
+    key: Key,
 }
 
 struct KeyGroup {
@@ -116,38 +117,38 @@ const KEY_GROUPS: [KeyGroup; 4] = [
     KeyGroup {
         title: "TRACK PLAY",
         keys: &[
-            SmallKey { id: "track-1", top: &[], bottom: "1", lit: true },
-            SmallKey { id: "track-2", top: &[], bottom: "2", lit: false },
-            SmallKey { id: "track-3", top: &[], bottom: "3", lit: false },
-            SmallKey { id: "track-4", top: &[], bottom: "4", lit: false },
+            SmallKey { id: "track-1", top: &[], bottom: "1", key: Key::Track(0) },
+            SmallKey { id: "track-2", top: &[], bottom: "2", key: Key::Track(1) },
+            SmallKey { id: "track-3", top: &[], bottom: "3", key: Key::Track(2) },
+            SmallKey { id: "track-4", top: &[], bottom: "4", key: Key::Track(3) },
         ],
         bands: &[(&["TRACK  WRITE"], 4)],
     },
     KeyGroup {
         title: "PATTERN PLAY",
         keys: &[
-            SmallKey { id: "pattern-1", top: &[], bottom: "1", lit: true },
-            SmallKey { id: "pattern-2", top: &[], bottom: "2", lit: false },
-            SmallKey { id: "pattern-3", top: &[], bottom: "3", lit: false },
-            SmallKey { id: "ext-inst", top: &[], bottom: "", lit: false },
+            SmallKey { id: "pattern-1", top: &[], bottom: "1", key: Key::Pattern(0) },
+            SmallKey { id: "pattern-2", top: &[], bottom: "2", key: Key::Pattern(1) },
+            SmallKey { id: "pattern-3", top: &[], bottom: "3", key: Key::Pattern(2) },
+            SmallKey { id: "ext-inst", top: &[], bottom: "", key: Key::ExtInst },
         ],
         bands: &[(&["PATTERN  WRITE"], 3), (&["EXT", "INST"], 1)],
     },
     KeyGroup {
         title: "",
         keys: &[
-            SmallKey { id: "tempo-step", top: &["TEMPO"], bottom: "STEP", lit: false },
-            SmallKey { id: "tap", top: &["BACK"], bottom: "TAP", lit: false },
-            SmallKey { id: "fwd", top: &["FWD"], bottom: "I", lit: true },
-            SmallKey { id: "available-meas", top: &["AVAILABLE", "MEAS"], bottom: "II", lit: false },
+            SmallKey { id: "tempo-step", top: &["TEMPO"], bottom: "STEP", key: Key::TempoStep },
+            SmallKey { id: "tap", top: &["BACK"], bottom: "TAP", key: Key::BackTap },
+            SmallKey { id: "fwd", top: &["FWD"], bottom: "I", key: Key::FwdBankI },
+            SmallKey { id: "available-meas", top: &["AVAILABLE", "MEAS"], bottom: "II", key: Key::AvailableBankII },
         ],
         bands: &[(&["PATTERN WRITE", "MODE"], 2), (&["BANK"], 2)],
     },
     KeyGroup {
         title: "",
         keys: &[
-            SmallKey { id: "cycle-guide", top: &["CYCLE", "/GUIDE"], bottom: "", lit: false },
-            SmallKey { id: "tape-sync", top: &["TAPE", "SYNC"], bottom: "", lit: false },
+            SmallKey { id: "cycle-guide", top: &["CYCLE", "/GUIDE"], bottom: "", key: Key::CycleGuide },
+            SmallKey { id: "tape-sync", top: &["TAPE", "SYNC"], bottom: "", key: Key::TapeSync },
         ],
         bands: &[(&["LAST", "MEAS"], 1), (&["TEMPO", "MODE"], 1)],
     },
@@ -161,9 +162,7 @@ struct Drag {
 
 pub struct Panel {
     shared: Arc<Shared>,
-    /// Track being edited; `None` is the accent track.
-    selected: Option<usize>,
-    selecting: bool,
+    operator: Operator,
     drag: Option<Drag>,
 }
 
@@ -178,7 +177,7 @@ impl Panel {
             }
         })
         .detach();
-        Self { shared, selected: Some(0), selecting: false, drag: None }
+        Self { operator: Operator::new(shared.clone()), shared, drag: None }
     }
 
     fn position(&self, control: Control) -> f32 {
@@ -260,11 +259,7 @@ impl Panel {
     }
 
     fn display(&self) -> impl IntoElement + use<> {
-        let text = if self.selecting {
-            format!("!{}", self.selected.map_or("ac", |t| TRACK_NAMES[t]))
-        } else {
-            format!("{:!>3}", self.shared.tempo().round() as u32)
-        };
+        let text = self.operator.display();
         let digits = |content: String, color: u32| {
             div()
                 .absolute()
@@ -287,20 +282,13 @@ impl Panel {
     }
 
     fn key_group(&self, group: &'static KeyGroup, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let selected = self.selected;
         div()
             .flex()
             .flex_col()
             .gap(px(3.))
             .child(div().h(px(10.)).w_full().flex().justify_center().child(label_text(group.title, 8.0)))
             .child(div().flex().children(group.keys.iter().map(|key| {
-                let button = small_key(key.id.into(), key.lit).when(key.id == "tap", |b| {
-                    b.on_click(cx.listener(move |this, _, _, _| {
-                        if let Some(track) = selected {
-                            this.shared.hit(track);
-                        }
-                    }))
-                });
+                let button = self.panel_key(key.id.into(), key.key, cx);
                 div()
                     .w(px(SMALL_PITCH))
                     .flex()
@@ -332,14 +320,8 @@ impl Panel {
             .mt(px(26.))
             .flex()
             .items_start()
-            .child(titled_column("START", 72.0, big_key("start").on_click(cx.listener(|this, _, _, cx| {
-                this.shared.set_running(true);
-                cx.notify();
-            }))))
-            .child(titled_column("STOP/CONT", 72.0, big_key("stop").on_click(cx.listener(|this, _, _, cx| {
-                this.shared.set_running(false);
-                cx.notify();
-            }))))
+            .child(titled_column("START", 72.0, big_key("start").on_click(Self::press(Key::Start, cx))))
+            .child(titled_column("STOP/CONT", 72.0, big_key("stop").on_click(Self::press(Key::StopCont, cx))))
             .child(div().ml(px(20.)).child(titled_column("MEAS/TEMPO", 118.0, self.display())))
             .child(
                 div()
@@ -368,14 +350,8 @@ impl Panel {
                             .flex()
                             .justify_center()
                             .pt(px(7.))
-                            .child(div().w(px(14.)).h(px(6.)).rounded_sm().bg(rgb(LED_DARK)))
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                if this.selecting {
-                                    this.selected = None;
-                                    this.selecting = false;
-                                    cx.notify();
-                                }
-                            })),
+                            .child(div().w(px(14.)).h(px(6.)).rounded_sm().bg(rgb(led_color(self.operator.led(Key::Enter), LED_RED, LED_DARK))))
+                            .on_click(Self::press(Key::Enter, cx)),
                     )
                     .child(label_text("TOTAL ACCENT", 8.0)),
             )
@@ -393,7 +369,6 @@ impl Panel {
     }
 
     fn function_box(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let selected = self.selected;
         let entry = |button: Stateful<Div>, lines: &'static [&'static str]| {
             div()
                 .w(px(45.))
@@ -414,28 +389,11 @@ impl Panel {
             .flex()
             .flex_wrap()
             .gap_y(px(10.))
-            .child(entry(small_key("last-step".into(), false), &["LAST STEP"]))
-            .child(entry(small_key("scale".into(), false), &["SCALE"]))
-            .child(entry(small_key("shuffle".into(), false), &["SHUFFLE", "/FLAM"]))
-            .child(entry(
-                small_key("clear".into(), false).on_click(cx.listener(move |this, _, _, cx| {
-                    match selected {
-                        Some(track) => this.shared.clear_track(track),
-                        None => this.shared.clear_accents(),
-                    }
-                    cx.notify();
-                })),
-                &["CLEAR"],
-            ))
-            .child(entry(
-                small_key("instrument-select".into(), false)
-                    .when(self.selecting, |k| k.border_2().border_color(rgb(BAND)))
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.selecting = !this.selecting;
-                        cx.notify();
-                    })),
-                &["INSTRUMENT", "SELECT"],
-            ))
+            .child(entry(self.panel_key("last-step".into(), Key::LastStep, cx), &["LAST STEP"]))
+            .child(entry(self.panel_key("scale".into(), Key::Scale, cx), &["SCALE"]))
+            .child(entry(self.panel_key("shuffle".into(), Key::ShuffleFlam, cx), &["SHUFFLE", "/FLAM"]))
+            .child(entry(self.panel_key("clear".into(), Key::Clear, cx), &["CLEAR"]))
+            .child(entry(self.panel_key("instrument-select".into(), Key::InstrumentSelect, cx), &["INSTRUMENT", "SELECT"]))
             .child(
                 div()
                     .w(px(45.))
@@ -443,13 +401,14 @@ impl Panel {
                     .flex_col()
                     .items_center()
                     .gap(px(4.))
-                    .child(small_key("shift".into(), false))
+                    .child(self.panel_key("shift".into(), Key::Shift, cx))
                     .child(div().px(px(3.)).bg(rgb(BAND)).child(label_text("SHIFT", 7.5).text_color(rgb(BAND_INK)))),
             )
     }
 
     fn scale_bands(&self) -> impl IntoElement + use<> {
-        div().flex().flex_col().children(SCALES.iter().enumerate().map(|(row, (groups, notes))| {
+        let current = self.operator.scale();
+        div().flex().flex_col().children(SCALES.iter().map(|&(scale, groups, notes)| {
             let mut start = 0;
             let segments: Vec<_> = groups
                 .iter()
@@ -477,23 +436,14 @@ impl Panel {
                         .top(px(4.5))
                         .size(px(7.))
                         .rounded_full()
-                        .bg(rgb(if row == 0 { LED_RED } else { 0x24161a })),
+                        .bg(rgb(if scale == current { LED_RED } else { 0x24161a })),
                 )
                 .children(segments)
         }))
     }
 
     fn step_key(&self, step: usize, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let on = match self.selected {
-            Some(track) => self.shared.step(track, step),
-            None => self.shared.accent(step),
-        };
-        let chasing = self.shared.running() && self.shared.playhead() == step;
-        let lit = if self.selecting {
-            self.selected.is_some_and(|t| KEY_INSTRUMENT[step] == t)
-        } else {
-            on != chasing
-        };
+        let led = self.operator.led(Key::Main(step));
         div()
             .w(px(STEP_PITCH))
             .flex()
@@ -515,25 +465,14 @@ impl Panel {
                     .justify_center()
                     .pt(px(6.))
                     .cursor_pointer()
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        if this.selecting {
-                            this.selected = Some(KEY_INSTRUMENT[step]);
-                            this.selecting = false;
-                        } else {
-                            match this.selected {
-                                Some(track) => this.shared.toggle_step(track, step),
-                                None => this.shared.toggle_accent(step),
-                            }
-                        }
-                        cx.notify();
-                    }))
-                    .child(div().w(px(15.)).h(px(6.)).rounded_sm().bg(rgb(if lit { LED_RED } else { LED_DARK }))),
+                    .on_click(Self::press(Key::Main(step), cx))
+                    .child(div().w(px(15.)).h(px(6.)).rounded_sm().bg(rgb(led_color(led, LED_RED, LED_DARK)))),
             )
     }
 
     fn sequencer(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let keys_width = STEP_PITCH * STEPS as f32;
-        let selected = self.selected;
+        let instrument = self.operator.instrument();
         div()
             .w(px(CONTENT_WIDTH))
             .mt(px(8.))
@@ -559,7 +498,7 @@ impl Panel {
                             .child(label)
                     })))
                     .child(div().mt(px(5.)).flex().children(INSTRUMENT_LABELS.iter().enumerate().map(|(group, names)| {
-                        let here = selected.is_some_and(|t| KEY_INSTRUMENT[group * 2] == t || KEY_INSTRUMENT[group * 2 + 1] == t);
+                        let here = KEY_INSTRUMENT[group * 2] == instrument || KEY_INSTRUMENT[group * 2 + 1] == instrument;
                         let color = if here { SELECTED } else { 0x6a7080 };
                         div().w(px(STEP_PITCH * 2.0)).px(px(5.)).child(
                             div()
@@ -574,6 +513,28 @@ impl Panel {
                         )
                     }))),
             )
+    }
+}
+
+/// An option-click holds the key down for a two-key press.
+impl Panel {
+    fn press(key: Key, cx: &mut Context<Self>) -> impl Fn(&ClickEvent, &mut Window, &mut App) + 'static {
+        cx.listener(move |this, event: &ClickEvent, _, cx| {
+            this.operator.press(key, event.modifiers().alt);
+            cx.notify();
+        })
+    }
+
+    fn panel_key(&self, id: SharedString, key: Key, cx: &mut Context<Self>) -> Stateful<Div> {
+        small_key(id, self.operator.led(key)).on_click(Self::press(key, cx))
+    }
+}
+
+fn led_color(led: Led, lit: u32, dark: u32) -> u32 {
+    match led {
+        Led::On => lit,
+        Led::Dim => LED_DIM_RED,
+        Led::Off => dark,
     }
 }
 
@@ -604,7 +565,7 @@ fn big_key(id: &'static str) -> Stateful<Div> {
         .cursor_pointer()
 }
 
-fn small_key(id: SharedString, lit: bool) -> Stateful<Div> {
+fn small_key(id: SharedString, led: Led) -> Stateful<Div> {
     div()
         .id(id)
         .size(px(23.))
@@ -617,7 +578,7 @@ fn small_key(id: SharedString, lit: bool) -> Stateful<Div> {
         .items_center()
         .justify_center()
         .cursor_pointer()
-        .child(div().w(px(9.)).h(px(5.)).rounded_sm().bg(rgb(if lit { LED_ORANGE } else { LED_DIM })))
+        .child(div().w(px(9.)).h(px(5.)).rounded_sm().bg(rgb(led_color(led, LED_ORANGE, LED_DIM))))
 }
 
 fn stroke(window: &mut Window, width: f32, color: u32, from: Point<Pixels>, to: Point<Pixels>) {
