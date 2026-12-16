@@ -1,0 +1,13 @@
+[package]
+name = "tr909_app"
+version = "0.1.0"
+edition = "2024"
+
+[[bin]]
+name = "tr909"
+path = "src/main.rs"
+
+[dependencies]
+tr909 = { path = ".." }
+gpui = "0.3"
+cpal = "0.15.3"

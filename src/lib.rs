@@ -1,5 +1,13 @@
 pub mod bass_drum;
+pub mod hand_clap;
 mod linear;
+pub mod noise;
+pub mod rim_shot;
+pub mod snare;
+pub mod tom;
+pub mod voice;
 pub mod wav;
 
 pub use bass_drum::{BassDrum, Knobs};
+pub use noise::NoiseGenerator;
+pub use voice::Voice;

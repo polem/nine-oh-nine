@@ -9,4 +9,4 @@ edition = "2024"
 debug = false
 
 [workspace]
-members = ["plugin", "xtask"]
+members = ["plugin", "xtask", "app"]

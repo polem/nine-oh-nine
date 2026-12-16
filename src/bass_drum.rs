@@ -2,6 +2,8 @@
 //! The reference is `spice/bd.cir`; reads and stubs are listed in `docs/bd-reading.md`.
 
 use crate::linear::{Matrix, Trapezoid, Vector};
+use crate::noise;
+use crate::voice::Voice;
 
 const RAIL: f64 = 15.0;
 const OPAMP_SAT: f64 = 13.5;
@@ -20,8 +22,6 @@ const VCE_SAT: f64 = 0.03;
 
 const TRIG_SECONDS: f64 = 2e-3;
 const RESET_SECONDS: f64 = 200e-6;
-const NOISE_RATE: f64 = 50e3;
-const NOISE_PEAK: f64 = 7.5;
 
 // Trigger front end (Q1, Q8)
 const R3: f64 = 100e3;
@@ -109,10 +109,6 @@ pub struct BassDrum {
     q1_collector: f64,
     e8: f64,
     click: Trapezoid<6, 2>,
-    noise: f64,
-    noise_peak: f64,
-    noise_phase: f64,
-    rng: u64,
     q12: Vca,
     q6: Vca,
 }
@@ -123,7 +119,7 @@ impl BassDrum {
         let (a, b) = click_matrices(knobs.attack);
         let mut click = Trapezoid::new(&a, &b, h);
         for _ in 0..(0.1 / h) as usize {
-            click.step([q8_emitter(q1_rest()), 0.0]);
+            click.step([q8_emitter(q1_rest()), noise_input(noise::HIGH_VOLTS / 2.0)]);
         }
         Self {
             h,
@@ -139,10 +135,6 @@ impl BassDrum {
             q1_collector: q1_rest(),
             e8: q8_emitter(q1_rest()),
             click,
-            noise: 0.0,
-            noise_peak: NOISE_PEAK,
-            noise_phase: 0.0,
-            rng: 0x9E37_79B9_7F4A_7C15,
             q12: Vca::default(),
             q6: Vca::default(),
         }
@@ -165,7 +157,8 @@ impl BassDrum {
         self.reset_left = (RESET_SECONDS / self.h).round() as u32;
     }
 
-    pub fn process(&mut self) -> f64 {
+    /// `noise` is the shared NOISE net in volts.
+    pub fn process(&mut self, noise: f64) -> f64 {
         let h = self.h;
         let k = self.knobs;
         let triggered = self.trig_left > 0;
@@ -195,8 +188,7 @@ impl BassDrum {
             q1_rest() + (self.q1_collector - q1_rest()) * (-h / recovery).exp()
         };
         self.e8 = q8_emitter(self.q1_collector).max(self.e8 * (-h / (R14 * C5)).exp());
-        let noise = self.next_noise() * R9 / (R10 + R9);
-        self.click.step([self.e8, noise]);
+        self.click.step([self.e8, noise_input(noise)]);
         let (attack_node, attack_source) = attack_output(&self.click.state, k.attack);
         let click = attack_node + self.q6.emitter_current * attack_source;
 
@@ -225,18 +217,35 @@ impl BassDrum {
             self.rising = true;
         }
     }
+}
 
-    fn next_noise(&mut self) -> f64 {
-        self.noise_phase += NOISE_RATE * self.h;
-        if self.noise_phase >= 1.0 {
-            self.noise_phase -= 1.0;
-            self.rng ^= self.rng << 13;
-            self.rng ^= self.rng >> 7;
-            self.rng ^= self.rng << 17;
-            self.noise = self.noise_peak * (2.0 * (self.rng >> 11) as f64 / (1u64 << 53) as f64 - 1.0);
-        }
-        self.noise
+impl Voice for BassDrum {
+    fn trigger(&mut self, _variant: usize, accent_volts: f64) {
+        self.knobs.accent = accent_volts;
+        self.trigger();
     }
+
+    /// Panel order: TUNE, LEVEL, ATTACK, DECAY.
+    fn set_knob(&mut self, knob: usize, position: f64) {
+        let mut knobs = self.knobs;
+        match knob {
+            0 => knobs.tune = position,
+            1 => knobs.level = position,
+            2 => knobs.attack = position,
+            3 => knobs.decay = position,
+            _ => return,
+        }
+        self.set_knobs(knobs);
+    }
+
+    fn process(&mut self, noise: f64) -> f64 {
+        self.process(noise)
+    }
+}
+
+/// NOISE net through the R10/R9 divider, as a Thevenin source for the click network.
+fn noise_input(noise: f64) -> f64 {
+    noise * R9 / (R10 + R9)
 }
 
 /// Saturated transistor (Q12, Q6) used as a voltage-controlled resistor: emitter on a ~47 ohm
@@ -372,9 +381,9 @@ mod tests {
     fn noise_free_hit(attack: f64) -> Vec<f64> {
         let knobs = Knobs { tune: 0.5, decay: 0.75, attack, level: 0.5, accent: 10.0 };
         let mut drum = BassDrum::new(SR, knobs);
-        drum.noise_peak = 0.0;
+        // A constant NOISE level carries no noise: C15 blocks it.
         drum.trigger();
-        (0..(0.012 * SR) as usize).map(|_| drum.process()).collect()
+        (0..(0.012 * SR) as usize).map(|_| drum.process(noise::HIGH_VOLTS / 2.0)).collect()
     }
 
     /// ngspice (bd.cir, noise source at 0): ATTACK 1 minus ATTACK 0 peaks at -22.4 mV, 2.27 ms after TRIG.

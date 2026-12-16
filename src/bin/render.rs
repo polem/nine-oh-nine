@@ -1,6 +1,6 @@
 use std::{env, fs::File, io::BufWriter, process};
 
-use tr909::{BassDrum, Knobs, wav};
+use tr909::{BassDrum, Knobs, NoiseGenerator, wav};
 
 const SAMPLE_RATE: u32 = 48_000;
 
@@ -20,12 +20,13 @@ fn main() {
     };
 
     let mut drum = BassDrum::new(SAMPLE_RATE as f64, knobs);
+    let mut noise = NoiseGenerator::new(SAMPLE_RATE as f64);
     let samples: Vec<f64> = (0..SAMPLE_RATE * 6 / 10)
         .map(|n| {
             if n == SAMPLE_RATE / 1000 {
                 drum.trigger();
             }
-            drum.process()
+            drum.process(noise.next())
         })
         .collect();
     let peak = samples.iter().fold(0.0_f64, |m, s| m.max(s.abs()));

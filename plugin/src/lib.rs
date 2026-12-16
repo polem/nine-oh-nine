@@ -3,7 +3,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use nih_plug::prelude::*;
 use nih_plug_egui::{EguiState, create_egui_editor, egui, widgets};
-use tr909::{BassDrum, Knobs};
+use tr909::{BassDrum, Knobs, NoiseGenerator};
 
 /// The circuit's output swing in volts that maps to digital full scale.
 const VOLTS_AT_FULL_SCALE: f32 = 5.0;
@@ -16,6 +16,7 @@ pub struct Tr909Bd {
     params: Arc<BdParams>,
     hit_from_editor: Arc<AtomicBool>,
     drum: Option<BassDrum>,
+    noise: Option<NoiseGenerator>,
 }
 
 #[derive(Params)]
@@ -63,7 +64,7 @@ impl BdParams {
 
 impl Default for Tr909Bd {
     fn default() -> Self {
-        Self { params: Arc::new(BdParams::default()), hit_from_editor: Arc::new(AtomicBool::new(false)), drum: None }
+        Self { params: Arc::new(BdParams::default()), hit_from_editor: Arc::new(AtomicBool::new(false)), drum: None, noise: None }
     }
 }
 
@@ -129,6 +130,7 @@ impl Plugin for Tr909Bd {
         _context: &mut impl InitContext<Self>,
     ) -> bool {
         self.drum = Some(BassDrum::new(buffer_config.sample_rate as f64, self.params.knobs(ACCENT_MAX_VOLTS)));
+        self.noise = Some(NoiseGenerator::new(buffer_config.sample_rate as f64));
         true
     }
 
@@ -138,7 +140,9 @@ impl Plugin for Tr909Bd {
         _aux: &mut AuxiliaryBuffers,
         context: &mut impl ProcessContext<Self>,
     ) -> ProcessStatus {
-        let Some(drum) = self.drum.as_mut() else { return ProcessStatus::Normal };
+        let (Some(drum), Some(noise)) = (self.drum.as_mut(), self.noise.as_mut()) else {
+            return ProcessStatus::Normal;
+        };
         let mut accent = drum.knobs().accent;
         drum.set_knobs(self.params.knobs(accent));
         if self.hit_from_editor.swap(false, Ordering::Relaxed) {
@@ -160,7 +164,7 @@ impl Plugin for Tr909Bd {
                 }
                 next_event = context.next_event();
             }
-            let out = drum.process() as f32 / VOLTS_AT_FULL_SCALE;
+            let out = drum.process(noise.next()) as f32 / VOLTS_AT_FULL_SCALE;
             for (channel, sample) in channel_samples.into_iter().enumerate() {
                 *sample = if channel < 2 { out } else { 0.0 };
             }

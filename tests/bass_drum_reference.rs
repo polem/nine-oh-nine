@@ -1,14 +1,15 @@
 //! Reference values come from `spice/bd.cir` (ngspice-47), measured from the hit.
 //! The model runs ~2% sharp: the ngspice op-amp's slew delays the comparator, the model's does not.
 
-use tr909::{BassDrum, Knobs};
+use tr909::{BassDrum, Knobs, NoiseGenerator};
 
 const SR: f64 = 48_000.0;
 
 fn render_hit(knobs: Knobs) -> Vec<f64> {
     let mut drum = BassDrum::new(SR, knobs);
+    let mut noise = NoiseGenerator::new(SR);
     drum.trigger();
-    (0..(0.6 * SR) as usize).map(|_| drum.process()).collect()
+    (0..(0.6 * SR) as usize).map(|_| drum.process(noise.next())).collect()
 }
 
 fn frequency_at(samples: &[f64], ms_after_hit: f64) -> f64 {
