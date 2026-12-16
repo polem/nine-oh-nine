@@ -1,0 +1,189 @@
+* TR-909 LOW / MID / HIGH TOM, voicing board (service notes, Jun 15 1984, p.11, grid R-H/17-26)
+* The three toms share one topology; only capacitors differ (kind: 0 = low, 1 = mid, 2 = high).
+* Refs are the LOW TOM's; MID / HIGH refs and every inferred or stubbed block: ../docs/tom-reading.md.
+
+.param kind=0
+.param tune=0.5     ; VR10 10k(B) TUNE position 0..1
+.param level=0.5    ; VR12 50k(B) LEVEL position 0..1
+.param decay=0.5    ; VR11 500k(B) DECAY position 0..1
+.param vacc=10      ; ACCENT level at IC18b output (STUB amplitude)
+.param ttrig=2m     ; TRIG width, 2 ms per service notes p.5
+
+*                         low      mid      high
+.param c1 ={kind==0 ? 22n   : kind==1 ? 18n   : 15n}    ; C18 / C32 / C97   VCO1 integrator
+.param c3 ={kind==0 ? 12n   : kind==1 ? 10n   : 8.2n}   ; C20 / C34 / C103  VCO3 integrator
+.param c2 ={kind==0 ? 33n   : kind==1 ? 27n   : 22n}    ; C19 / C33 / C102  VCO2 integrator
+.param c24={kind==0 ? 10n   : kind==1 ? 6.8n  : 5.6n}   ; C24 / C38 / C101  VCO1 boost one-shot
+.param c22={kind==0 ? 0.22u : kind==1 ? 0.15u : 0.15u}  ; C22 / C36 / C99   ENV1
+.param c25={kind==0 ? 56n   : kind==1 ? 56n   : 47n}    ; C25 / C39 / C106  ENV3
+.param c21={kind==0 ? 0.68u : kind==1 ? 0.47u : 0.47u}  ; C21 / C35 / C98   DECAY hold
+.param c23={kind==0 ? 0.68u : kind==1 ? 0.47u : 0.47u}  ; C23 / C37 / -     ENV2
+
+VCCP vp 0 15
+VCCN vn 0 -15
+
+* --- op-amp: M5218 class, rail-clamped, ~1 V/us slew, ~3 MHz GBW (same as bd.cir)
+.subckt opamp p n out vp vn
+G1 0 b cur={1m*tanh(20*V(p,n))}
+Rb b 0 1Meg
+Cb b 0 1n
+Dhi b hi dclamp
+Vhi hi 0 13.5
+Dlo lo b dclamp
+Vlo lo 0 -13.5
+E1 o 0 b 0 1
+Ro o out 50
+.model dclamp D(Is=1e-12 N=0.05)
+.ends
+
+.model D1SS133 D(Is=2.5n N=1.75 Rs=0.6 Cjo=2p Vj=0.7 M=0.33 Tt=4n Bv=90)
+.model DRD18 D(Is=1e-12 N=1 Bv=18 Ibv=1m)
+.model Q2SC2603 NPN(Is=1e-14 Bf=300 Br=6 Vaf=100 Cje=8p Cjc=4p Tf=0.4n Tr=50n)
+.model Q2SA1115 PNP(Is=1e-14 Bf=250 Vaf=80 Cje=10p Cjc=6p Tf=0.5n Tr=60n)
+
+* --- TRIG input: 5 V positive pulse, 2 ms (service notes p.5)
+Vtin tin 0 PULSE(0 5 201m 1u 1u {ttrig} 10)
+
+* --- Q16 trigger switch: R93 22k / R94 10k
+R93 tin b16 22k
+R94 b16 0 10k
+Q16 c16 b16 0 Q2SC2603
+
+* --- Q15 (PNP) pulls the reset line pls to +15 through R91 100 during TRIG
+R90 vp b15 10k
+R92 b15 c16 22k
+R91 vp e15 100
+Q15 pls b15 e15 Q2SA1115
+
+* --- Q17 (PNP) gates ACCENT onto the envelope line trg during TRIG; ACCENT itself is a STUB DC level
+Vacc acc 0 {vacc}
+R95 acc a18 100k
+D18 a18 c16 D1SS133
+R97 a18 b17 100k
+R96 acc e17 100
+Q17 trg b17 e17 Q2SA1115
+
+* --- CV generator: IC14a buffers TUNE into VDD, IC14b gives VSS = -(VDD + pitch envelope)
+R113 vp t1 68k
+RVRa t1 w {10k*(1-tune)+1}
+RVRb w t2 {10k*tune+1}
+R112 t2 0 10k
+X14a w vdd o14a vp vn opamp
+R68 o14a vdd 1k
+D15 pls e4a D1SS133
+C16 e4a 0 0.1u
+D14 pls e4b D1SS133
+C17 e4b 0 0.047u
+R60 e4a s14b 2.2Meg
+R61 e4b s14b 470k
+R66 vdd s14b 100k
+R64 s14b vss 100k
+X14b 0 s14b o14b vp vn opamp
+R65 o14b vss 1k
+D16 vss vdd DRD18
+
+* --- VCO: Schmitt comparator (R69/R67 100k, reset via D/R62 10k, triangle via R63 100k),
+*     IC16 4069UB inverter pair powered from VDD/VSS (behavioural, input clamped), R73 47k integrator,
+*     reset transistor (Q13) with R72 1M base from pls and R71 10k across the integrator capacitor
+.subckt vco pls vdd vss tri vp vn params: c=22n
+D1  pls rst D1SS133
+R62 rst m 10k
+R63 tri m 100k
+Xc  p m cmp vp vn opamp
+R69 cmp p 100k
+R67 p 0 100k
+R70 cmp in 100k
+Dh  in vdd D1SS133
+Dl  vss in D1SS133
+Bsq sq 0 V={(V(vdd)+V(vss))/2 - (V(vdd)-V(vss))/2*tanh(5*(V(in)-(V(vdd)+V(vss))/2))}
+R73 sq m2 47k
+Ci  m2 tri {c}
+Xi  0 m2 tri vp vn opamp
+R72 pls bq 1Meg
+Qr  m2 bq er Q2SC2603
+R71 er tri 10k
+.ends
+
+X1 pls vdd vss tri1 vp vn vco params: c={c1}
+X3 pls vdd vss tri3 vp vn vco params: c={c3}
+X2 pls vdd vss tri2 vp vn vco params: c={c2}
+
+* --- envelopes, all charged from trg during TRIG
+D24 trg env1 D1SS133
+C22 env1 0 {c22}
+D25 trg env3 D1SS133
+C25 env3 0 {c25}
+D19 trg dk D1SS133
+C21 dk 0 {c21}
+RVR11 dk d11 {500k*decay+1}
+R111 d11 0 56k
+R100 dk env2 100k
+C23 env2 0 {c23}
+
+* --- VCO1 path: Q18 one-shot (D17, C24, R101 1M) bridges R103 10k with R102 1k after the hit,
+*     D20/D21 shaper, R104 2.2k / R99 47, VCA Q19 with base from ENV1 (R107 470k) and ENV2 (R108 220k)
+D17  pls c24 D1SS133
+C24  c24 0 {c24}
+R101 c24 b18 1Meg
+R102 tri1 k18 1k
+Q18  k18 b18 s1 Q2SC2603
+R103 tri1 s1 10k
+D20  s1 0 D1SS133
+D21  0 s1 D1SS133
+R104 s1 e1 2.2k
+R99  e1 0 47
+R107 env1 b19 470k
+R108 env2 b19 220k
+Q19  c19 b19 e1 Q2SC2603
+Vs19 vg c19 0
+
+* --- VCO3 path: R117 10k, D26/D27, R116 2.2k / R115 47, TOM NOISE via R114 22k, VCA Q21 from ENV3 (R110 470k)
+R117 tri3 s3 10k
+D26  s3 0 D1SS133
+D27  0 s3 D1SS133
+R116 s3 e3 2.2k
+R115 e3 0 47
+R114 tn e3 22k
+R110 env3 b21 470k
+Q21  c21n b21 e3 Q2SC2603
+Vs21 vg c21n 0
+
+* --- VCO2 path: R105 10k, D22/D23, R106 2.2k / R98 47, VCA Q20 from ENV2 (R109 220k)
+R105 tri2 s2 10k
+D22  s2 0 D1SS133
+D23  0 s2 D1SS133
+R106 s2 e2 2.2k
+R98  e2 0 47
+R109 env2 b20 220k
+Q20  c20 b20 e2 Q2SC2603
+Vs20 vg c20 0
+
+* --- IC18a output I/V converter, LEVEL VR12 50k(B) as feedback
+RVR12 vg out {50k*level+100}
+X18a 0 vg out vp vn opamp
+
+* --- TOM NOISE (shared): R190 22k / C161 4.7n, Sallen-Key high-pass IC27b (C51, C52 4.7n, R191 10k, R192 220k),
+*     IC27a inverting sum (R194 47k, R193 22k // 4.7n). The Q33/Q34 burst gate is a STUB (off).
+Vnz nz 0 dc 7.5
+* Vnz nz 0 dc 0 trrandom(1 20u 0 7.5)
+R190 nz n1 22k
+C161 n1 0 4.7n
+C51  n1 n2 4.7n
+C52  n2 n3 4.7n
+R192 n3 0 220k
+R191 n2 n27b 10k
+X27b n3 n27b n27b vp vn opamp
+R194 n27b vg27 47k
+R193 vg27 tn 22k
+C27  vg27 tn 4.7n
+X27a 0 vg27 tn vp vn opamp
+
+.options method=gear reltol=1e-4 interp
+.tran 10u 800m 0 5u uic
+
+.control
+run
+set wr_singlescale
+wrdata tom_out.txt v(out) v(tri1) v(tri3) v(tri2) v(vdd) v(vss) v(env1) v(env2) v(env3) i(Vs19) i(Vs21) i(Vs20) v(c24) v(pls) v(trg)
+.endc
+.end
