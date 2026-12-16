@@ -4,23 +4,25 @@ Two separate questions per voice:
 1. **Rust vs netlist**: does the Rust model reproduce the ngspice simulation of the netlist? Checked by the reference tests.
 2. **Netlist vs machine**: does the netlist reproduce the real circuit? Limited by the 1984 scan: each read, inference and stub is listed in that voice's `*-reading.md`.
 
-A sound is only as faithful as its weakest link. Status as of 2026-12-16.
+A third check compares each voice with Roland's factory oscillograms (service notes p.9, "MULTI OUT, all knobs center", with and without accent). The traces are hand-redrawn without a graticule: accent ratios, cycle counts and decay shapes are reliable, absolute volts are not.
+
+Primary source: the 400 dpi scan of the service notes (synthxl.com copy). Board revision: late (single Q40, C9 0.33µ, R495 absent, R194 100k / C54 0.0047µ, R417 3.3k, C134 0.01µ). Status as of 2026-12-16.
 
 ## Per voice
 
-| Voice | Rust vs ngspice | Netlist gaps that change the sound |
-|---|---|---|
-| Bass drum | pitch 56.0 vs 55.0 Hz (op-amp slew in ngspice), envelope within 1–4 %, noise-free click within 5 % | accent gate (Q2, IC11b…) stubbed as a fixed level; integrator reset Q7/Q11 stubbed as a 200 µs switch; Q10 PNP, R27 → +15 V, R8 → −15 V inferred |
-| Snare | within 1–3 % (pitch slightly sharp, same slew cause) | **rest pitch depends on the unreadable Q40 trigger-line pull** (191/267 Hz as read, 147/216 Hz if pulled to −15 V); ENV4/ENV5 sources stubbed (sets the snappy burst); R248, R258 values inferred |
-| Low / mid / high tom | pitch within 0.3 %, level within 2 % | tom-noise burst gate (Q33/Q34) not modelled; reset pins and trigger-line roles inferred; **C95/C97 swap on the high tom is a known service-notes error (RE-909 notes) to check** |
-| Rim shot | resonances within 1 %, level 4–7 % low in 2–10 ms | F1/F2 shunts to ground inferred; envelope rest level 0.22 V vs 0 V |
-| Hand clap | filters and reverb tail within 1–3 % | **multi-hit generator (IC29, Q38, Q40, C65) not traced: 3 hits × 10 ms, 3 ms decay, 50 µA are guesses**; output level follows from that guess |
-| Hi-hat, crash, ride | ROM clocks within 0.05 %, levels and envelopes within 1–4 % | **no ROM dumps: a stand-in synth plays, not the 909 sound**; ROM DAC bit weights inferred from the RM0621 row order; 4011UB clock 76 kHz vs p.5's "about 60 kHz" |
-| Noise (shared) | n/a | taps unreadable: x³¹+x²⁸+1 assumed; clock 455 kHz by formula vs ~300 kHz reported on real units |
-| Accent (all voices) | n/a | DAC (RM0621) and per-voice gates not traced: one fixed level, 6 V + 6 V × TOTAL ACCENT |
+| Voice | Rust vs ngspice | Netlist gaps that change the sound | vs p.9 oscillogram |
+|---|---|---|---|
+| Bass drum | rest pitch 55.9 vs 55.6 Hz, RMS within 2 % at codes 10/21/47 | R8 read on Q4's collector (Lemus: −15 V); Q9 reverse-biased up to 11.6 V without breakdown model | match: 9 cycles, sweep, spike and decay |
+| Snare | RMS within 1–7 %, VCO-2 pitch 4.5 % sharp | Q40 line floating (late board); R258 unprinted (1M); 2SD1469 reverse beta 50 (sets snappy level ×2) | **rest pitch ~25 % low and tone decay ~2× slow** vs the drawing (low confidence: no graticule) |
+| Low / mid / high tom | pitch within 0.3 %, RMS within 6 %; accented noise burst 1.6× high at 2–4 ms | R120 printed 47K, 4.7k used (p.9 confirms); C95/C97 swap still open | match: decay span and LT/MT/HT relative levels |
+| Rim shot | resonances within 0.6 %, RMS 9 % low at 10–20 ms | output taken at IC50a (drawing routes IC50b; p.9 supports IC50a) | plausible: clipped cycles line up |
+| Hand clap | tooth onsets within 0.25 ms, RMS within 2 % | R221 modelled in series (drawing shorts it, contradicting p.9); TM set to 0.275 | **teeth uneven (13.0/12.6/6.1 ms) vs evenly spaced in the drawing**: C65 printed 0.47µ, ~0.39µ would fit |
+| Hi-hat, crash, ride | ROM clocks within 0.05 %, envelopes within 1–3 % | **no ROM dumps: a stand-in source feeds the real DAC/envelope/VCA chain**; clock 76 kHz vs p.5's "about 60 kHz"; ROM DAC bit weights inferred | OH and crash decay match; ride decay differs (attributed to the missing ROM) |
+| Noise (shared) | n/a | 31-stage LFSR, taps 13/31, ~300 kHz clock (Electric Druid) | n/a |
+| Accent (all voices) | n/a | the CPU firmware picks the DAC codes: normal step code 10, accented 14..24 by TOTAL ACCENT | fitted: code 19 at centre gives accented/plain ratios 2.5/2.4/2.2/1.7 (BD/SD/LT/CH) vs drawn 2.6/2.2/2.0/1.8 |
 
 ## What "100 % faithful" needs
 
-- **A cleaner schematic** for the unreadable blocks above (secondary sources being collected: Electric Druid's noise analysis, the RE-909 replica's corrections to the service notes, clap analyses).
+- **The 909 firmware** (or measurements) to know the accent codes the CPU writes, instead of fitting them.
 - **ROM dumps** of PC42/PC43/PC44 for hi-hat, crash and ride. No circuit work replaces them.
 - **Measurements of a real unit** to settle component tolerances and the op-amp slew question; the scan gives nominal values only.

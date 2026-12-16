@@ -20,10 +20,12 @@ use crate::voice::{Voice, accent_dac_volts};
 pub const STEPS: usize = 16;
 /// Voice output volts that map to digital full scale.
 const VOLTS_AT_FULL_SCALE: f64 = 5.0;
-/// Accent DAC codes (Lemus model docs): every step gets the normal code; an accented step gets a code
-/// from the low to the high accent code, set by TOTAL ACCENT.
+/// Accent DAC codes: every step gets the normal code (Lemus model docs); an accented step gets a code
+/// from the low to the high accent code, set by TOTAL ACCENT. The CPU firmware picks these codes, so the
+/// range is fitted: Roland's p.9 oscillograms (all knobs centre) show accented/plain peak ratios of
+/// 2.0-2.6, which code 19 at centre reproduces; Lemus's 21..47 range, scaled about code 10 to that point.
 const NORMAL_ACCENT_CODE: u8 = 10;
-const ACCENTED_CODES: (u8, u8) = (21, 47);
+const ACCENTED_CODES: (u8, u8) = (14, 24);
 
 pub struct Track {
     pub name: &'static str,
@@ -76,8 +78,8 @@ fn knob_count() -> usize {
     knob_offset(SECTIONS.len())
 }
 
-/// Fixed code of a per-instrument accent, whose intensity the panel cannot change (p.25).
-const INSTRUMENT_ACCENT_CODE: u8 = 34;
+/// Fixed code of a per-instrument accent, whose intensity the panel cannot change (p.25): the TOTAL ACCENT centre code.
+const INSTRUMENT_ACCENT_CODE: u8 = 19;
 /// Sequencer clock: the 16th of the 16th scale is 24 ticks.
 pub const TICKS_PER_QUARTER: u32 = 96;
 /// Flam intervals for SHUFFLE/FLAM + keys 9..=16 (p.26), independent of tempo.
@@ -668,7 +670,7 @@ mod tests {
 
         let hits = play_bass_drum(shared, 0.2);
 
-        assert_eq!(hits.iter().map(|h| h.1).collect::<Vec<_>>(), vec![accent_dac_volts(10), accent_dac_volts(34)]);
+        assert_eq!(hits.iter().map(|h| h.1).collect::<Vec<_>>(), vec![accent_dac_volts(10), accent_dac_volts(19)]);
     }
 
     #[test]
@@ -693,7 +695,7 @@ mod tests {
 
         let hits = play(&shared, 0.2)[0].clone();
 
-        assert_eq!(hits.iter().map(|h| h.1).collect::<Vec<_>>(), vec![accent_dac_volts(34), accent_dac_volts(47)]);
+        assert_eq!(hits.iter().map(|h| h.1).collect::<Vec<_>>(), vec![accent_dac_volts(19), accent_dac_volts(24)]);
     }
 
     #[test]
@@ -760,7 +762,7 @@ mod tests {
         let hits = play(&shared, 0.1)[0].clone();
 
         // Interval 4 is 12 ms, 576 samples.
-        assert_eq!(hits, vec![(0, accent_dac_volts(10)), (576, accent_dac_volts(34))]);
+        assert_eq!(hits, vec![(0, accent_dac_volts(10)), (576, accent_dac_volts(19))]);
     }
 
     #[test]
