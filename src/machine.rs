@@ -115,6 +115,12 @@ impl Shared {
     pub fn toggle_step(&self, track: usize, step: usize) {
         self.pattern[track].fetch_xor(1 << step, Ordering::Relaxed);
     }
+    pub fn clear_track(&self, track: usize) {
+        self.pattern[track].store(0, Ordering::Relaxed);
+    }
+    pub fn clear_accents(&self) {
+        self.accents.store(0, Ordering::Relaxed);
+    }
     pub fn accent(&self, step: usize) -> bool {
         self.accents.load(Ordering::Relaxed) & (1 << step) != 0
     }
