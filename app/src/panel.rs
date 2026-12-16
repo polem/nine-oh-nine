@@ -7,7 +7,7 @@ use gpui::{
     Bounds, Context, Div, ElementId, FontWeight, Hsla, MouseButton, MouseDownEvent, MouseMoveEvent, PathBuilder,
     Pixels, SharedString, Stateful, Window, canvas, div, point, prelude::*, px, rgb,
 };
-use tr909::machine::{STEPS, Shared, TRACKS};
+use tr909::machine::{STEPS, Shared};
 
 const BODY: u32 = 0xe9e7e1;
 const SLATE: u32 = 0x4d5566;
@@ -258,7 +258,6 @@ impl Panel {
     }
 
     fn controls_row(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let running = self.shared.running();
         let selected = self.selected;
         div()
             .flex()
@@ -268,8 +267,8 @@ impl Panel {
                 this.shared.set_running(true);
                 cx.notify();
             }))))
-            .child(column("STOP/CONT", big_key("stop").on_click(cx.listener(move |this, _, _, cx| {
-                this.shared.set_running(!running && false);
+            .child(column("STOP/CONT", big_key("stop").on_click(cx.listener(|this, _, _, cx| {
+                this.shared.set_running(false);
                 cx.notify();
             }))))
             .child(column(
@@ -400,9 +399,6 @@ impl Panel {
                         })),
                     )
                     .child(div().flex().children(INSTRUMENT_LABELS.map(|(names, keys)| {
-                        let selected_here = self.selected.is_some_and(|t| {
-                            KEY_INSTRUMENT.iter().enumerate().any(|(k, &i)| i == t && k / 2 == 0 && false) || false
-                        });
                         div().w(px(KEY_PITCH * keys as f32)).px(px(4.)).child(
                             div()
                                 .h(px(20.))
@@ -413,7 +409,7 @@ impl Panel {
                                 .items_center()
                                 .justify_around()
                                 .text_size(px(11.))
-                                .text_color(rgb(if selected_here { ORANGE } else { INK }))
+                                .text_color(rgb(INK))
                                 .children(names.iter().map(|n| div().child(*n))),
                         )
                     }))),

@@ -7,6 +7,8 @@ use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU16, AtomicU32, Ordering};
 use crate::bass_drum::{BassDrum, Knobs};
 use crate::hand_clap::HandClap;
 use crate::rim_shot::RimShot;
+use crate::snare::Snare;
+use crate::tom::{Tom, TomKind};
 use crate::noise::NoiseGenerator;
 use crate::rom_voice::{Cymbal, HiHat, Roms};
 use crate::voice::Voice;
@@ -166,30 +168,20 @@ impl Shared {
     }
 }
 
-/// The voice circuits in [`SECTIONS`] order. Sections without a model yet are silent.
+/// The voice circuits in [`SECTIONS`] order.
 pub fn voices(sample_rate: f64, roms: Roms) -> Vec<Box<dyn Voice>> {
     vec![
         Box::new(BassDrum::new(sample_rate, Knobs::default())),
-        Box::new(Silent),
-        Box::new(Silent),
-        Box::new(Silent),
-        Box::new(Silent),
+        Box::new(Snare::new(sample_rate)),
+        Box::new(Tom::new(sample_rate, TomKind::Low)),
+        Box::new(Tom::new(sample_rate, TomKind::Mid)),
+        Box::new(Tom::new(sample_rate, TomKind::High)),
         Box::new(RimShot::new(sample_rate)),
         Box::new(HandClap::new(sample_rate)),
         Box::new(HiHat::new(sample_rate, roms.hihat)),
         Box::new(Cymbal::new(sample_rate, roms.crash)),
         Box::new(Cymbal::new(sample_rate, roms.ride)),
     ]
-}
-
-struct Silent;
-
-impl Voice for Silent {
-    fn trigger(&mut self, _variant: usize, _accent_volts: f64) {}
-    fn set_knob(&mut self, _knob: usize, _position: f64) {}
-    fn process(&mut self, _noise: f64) -> f64 {
-        0.0
-    }
 }
 
 pub struct Machine {
