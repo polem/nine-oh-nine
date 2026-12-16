@@ -354,6 +354,8 @@ struct Chain {
 
 /// Newton stop: the solve converges quadratically, so a step this small leaves an error far below it.
 const NEWTON_VOLTS: f64 = 1e-6;
+/// A chord step this small is kept without Newton: renders move by under 0.002 % of their RMS.
+const CHORD_VOLTS: f64 = 1e-4;
 
 impl Chain {
     fn new(sample_rate: f64, output_farads: f64) -> Self {
@@ -377,13 +379,22 @@ impl Chain {
 
     /// `dac_volts`: the DAC's mean over each substep, so the loop sees the ROM steps.
     fn process(&mut self, dac_volts: [f64; VCA_SUBSTEPS], base_current: f64) -> f64 {
-        for dac in dac_volts {
+        for (substep, dac) in dac_volts.into_iter().enumerate() {
             let drive = dac - self.coupling;
             let held = self.opamp * self.hold;
             let (last_drive, last_held, [i11, i12, i21, i22]) = self.last;
             let (f1, f2) = ((drive - last_drive) * (1.0 / DAC_OHMS), (held - last_held) * (1.0 / R_VCA_FEEDBACK));
-            let mut n = self.node - (i11 * f1 + i12 * f2);
-            let mut vg = self.virtual_ground - (i21 * f1 + i22 * f2);
+            let (chord_n, chord_vg) = (i11 * f1 + i12 * f2, i21 * f1 + i22 * f2);
+            let mut n = self.node - chord_n;
+            let mut vg = self.virtual_ground - chord_vg;
+            // The base current only moves between samples, so within one the last Jacobian stays close.
+            if substep > 0 && chord_n.abs() < CHORD_VOLTS && chord_vg.abs() < CHORD_VOLTS {
+                (self.node, self.virtual_ground) = (n, vg);
+                self.opamp = held + self.slew * tanh(-OPAMP_GAIN * vg);
+                (self.last.0, self.last.1) = (drive, held);
+                self.coupling += self.coupling_rate * (drive - n);
+                continue;
+            }
             let mut output = held;
             let mut inverse = [0.0; 4];
             for _ in 0..30 {
