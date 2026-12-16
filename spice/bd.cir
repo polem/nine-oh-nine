@@ -1,13 +1,12 @@
-* TR-909 bass drum, voicing board (service notes, Jun 15 1984, p.11, grid L-N/6-14)
-* Component refs/values read from the scan. STUB = block not traced from the schematic,
-* replaced by a behavioural source. See ../docs/bd-reading.md for uncertain reads.
+* TR-909 bass drum, voicing board (service notes, Jun 15 1984, p.11, grid K-N/6-13), late board.
+* Read from the 400 dpi scan; inferences and open points in ../docs/bd-reading.md.
 
 .param tune=0.5     ; VR2 100k(A) position 0..1
 .param decay=0.5    ; VR5 1M(A) position 0..1
-.param vacc=10      ; accent level seen at Q2 emitter during TRIG (STUB amplitude)
-.param ttrig=2m     ; TRIG width, 2 ms per service notes p.5
 .param attack=1     ; VR3 500(B) position 0..1, 1 = full click
 .param level=0.5    ; VR4 100k(B) LEVEL position 0..1
+.param code=21      ; accent DAC code: 10 normal step, 21 accented at TOTAL ACCENT 0, 47 high TOTAL ACCENT
+.param ttrig=2m     ; TRIG width, 2 ms per service notes p.5
 
 * audio-taper pot: ~10% resistance at mid travel
 .func ataper(x) {0.1*(pow(100,x)-1)/9.9+1e-3}
@@ -33,25 +32,58 @@ Ro o out 50
 .model Q2SC2603 NPN(Is=1e-14 Bf=300 Br=6 Vaf=100 Cje=8p Cjc=4p Tf=0.4n Tr=50n)
 .model Q2SA1115 PNP(Is=1e-14 Bf=250 Vaf=80 Cje=10p Cjc=6p Tf=0.5n Tr=60n)
 
-* --- TRIG input: 5 V positive pulse, 2 ms (service notes p.5)
+* --- TRIG from latch IC1 (5 V, 2 ms, p.5) and the accent DAC (RM0621: 5 V * code / 63 behind 2.54k, p.5)
 Vtin tin 0 PULSE(0 5 201m 1u 1u {ttrig} 10)
+Vacc dac 0 {5*code/63}
 
-* --- Q1 front end: R1 22k / R2 10k into Q1; collector node qc pulled up by R4 47k + R3 100k + D4.
-*     qc sits high at rest and is pulled low during TRIG; it drives the click (R5) and the reset (C1/Q7).
+* --- Q1 (printed "D1") pulls n1 low; PNP Q2 then lifts n2 to +15 V for as long as n1 stays low
 R1  tin b1 22k
 R2  b1 0 10k
-Q1  qc b1 0 Q2SC2603
-R4  vp a2 47k
-R3  a2 b4 100k
-R11 b4 c6 4.7k
+Q1  n1 b1 0 Q2SC2603
+R4  vp q2b 47k
+R3  q2b d4a 100k
+R11 d4a c6 4.7k
 C6  c6 0 2.2n
-D4  b4 qc D1SS133
+D4  d4a n1 D1SS133
+Q2  n2 q2b vp Q2SA1115
+R19 n2 0 2.2k
 
-* --- Q2 / accent gate (STUB): accent-level pulse during TRIG feeding ENV3, ENV1, ENV2
-Vtrg trg 0 PULSE(0 {vacc} 201m 10u 10u {ttrig} 10)
+* --- reset: C1 kicks PNP Q7 on; Q7 turns Q11 on across C14 (R51) and holds IC13b's + input high (R48/D12)
+C1  n1 c1b 0.068u
+R12 c1b q7b 100k
+R13 vp q7b 47k
+Q7  q7c q7b vp Q2SA1115
+R47 q7c q11b 330k
+Q11 q11c q11b s13a Q2SC2603
+R51 q11c tri 2.2k
+R48 q7c d12a 22k
+D12 d12a p13b D1SS133
 
-* --- ENV3 pitch envelope: D7, R21 2.2k, C9 0.33u, R57 22k + VR2 100k(A) to ground
-D7  trg e3a D1SS133
+* --- accent buffer IC11b, x(1 + R37/R38)
+Rdac dac p11b 2.54k
+R38 n11b 0 4.7k
+R37 n11b ac 10k
+X11b p11b n11b ac vp vn opamp
+
+* --- PNP Q5 passes the accent to ENV2 while n1 is low (R34/D5)
+R39 ac q5b 1Meg
+R34 q5b d5a 100k
+D5  d5a n1 D1SS133
+Q5  e2 q5b ac Q2SA1115
+
+* --- C7 timer: n2 charges C7 through D6/R20; C7 holds Q3 on, Q3 holds PNP Q4 on, Q4 passes the accent to ENV1
+D6  n2 d6k D1SS133
+R20 d6k c7 6.8k
+C7  c7 0 0.033u
+R18 c7 q3b 470k
+R17 q3b 0 470k
+Q3  q3c q3b 0 Q2SC2603
+R32 q4b q3c 47k
+R33 ac q4b 1Meg
+Q4  e1 q4b ac Q2SA1115
+
+* --- ENV3 pitch envelope: from n2 through D7, R21 2.2k, C9 0.33u (late board), R57 22k + VR2 100k(A)
+D7  n2 e3a D1SS133
 R21 e3a env3 2.2k
 C9  env3 0 0.33u
 R57 env3 vr2 22k
@@ -64,7 +96,7 @@ R28 s12a cv 150k
 R25 p12a 0 100k
 X12a p12a s12a cv vp vn opamp
 
-* --- +/-1 switch IC12b: R29 100k in, R30 100k fb, R31 100k to +, Q10 shunts + to ground
+* --- +/-1 switch IC12b: R29 100k in, R30 100k fb, R31 100k to +, PNP Q10 shunts + to ground
 R29 cv s12b 100k
 R30 s12b sw 100k
 R31 cv p12b 100k
@@ -78,11 +110,6 @@ R59 sw s13a 47k
 C14 s13a tri 0.033u
 X13a 0 s13a tri vp vn opamp
 
-* --- reset at trigger (STUB for Q7 differentiator -> Q11 across C14, D12/R48 into comparator)
-Vpls pls 0 PULSE(0 1 201m 1u 1u 200u 10)
-S11 s13a tri pls 0 swreset
-.model swreset SW(Vt=0.5 Vh=0.1 Ron=50 Roff=1e12)
-
 * --- Schmitt comparator IC13b: R49 100k feedback, R50 47k to ground
 X13b p13b tri sq vp vn opamp
 R49 sq p13b 100k
@@ -95,32 +122,39 @@ D11 0 shp D1SS133
 R53 shp shp2 2.2k
 R43 shp2 0 47
 
-* --- ENV1 amplitude envelope: R35 1.8k, D9, C8 0.33u, R58 47k + VR5 1M(A)
-R35 trg e1a 1.8k
-D9  e1a env1 D1SS133
+* --- ENV1: R35 1.8k, D8 into the R36/R22 divider, D9, C8 0.33u, R58 47k + VR5 1M(A)
+R35 e1 j 1.8k
+D8  j d8k D1SS133
+R36 vp d8k 47k
+R22 d8k 0 10k
+D9  j env1 D1SS133
 C8  env1 0 0.33u
 R58 env1 vr5 47k
 RVR5 vr5 0 {1Meg*ataper(decay)+1}
 
-* --- click PULSE: Q8 follower (R5 100k, R6 22k, C5 6.8n, R14 22k), C2 3.3n + R7 100k differentiator,
-*     Sallen-Key LPF R7/R16 39k, C3 4.7n, C4 100p, Q9 follower (R8 10k), C11 0.47u, R44 22k
-R5  qc b8 100k
-R6  b8 0 22k
-Q8  vp b8 e8 Q2SC2603
-C5  e8 0 6.8n
-R14 e8 0 22k
-C2  e8 c2 3.3n
+* --- ENV2: Q5 charges C12 0.033u through R41 22k; it discharges through R42 470k into Q6 (R495: early boards only)
+R41 e2 env2 22k
+C12 env2 0 0.033u
+
+* --- click PULSE: PNP Q8, on at rest, lets go of its collector while n2 is high; C2/R7 into the
+*     Q9 Sallen-Key (R15, R16, C4, C3); Q9's emitter load R8 returns to Q4's collector (e1) as drawn
+R5  n2 q8b 100k
+R6  vp q8b 22k
+Q8  q8c q8b vp Q2SA1115
+R14 q8c 0 22k
+C5  q8c 0 6.8n
+C2  q8c c2 3.3n
 R7  c2 sk 100k
 R15 sk 0 100k
 R16 sk b9 39k
 C4  b9 0 100p
 Q9  vp b9 e9 Q2SC2603
 C3  e9 sk 4.7n
-R8  e9 vn 10k
+R8  e9 e1 10k
 C11 e9 c11 0.47u
 R44 c11 mix 22k
 
-* --- click NOISE (STUB source for the shared 4006 LFSR): R10 12k / R9 4.7k, C15 0.47u, R46 4.7k, C13 0.1u, R45 4.7k
+* --- click NOISE: R10 12k / R9 4.7k, C15 0.47u, R46 4.7k, C13 0.1u, R45 4.7k
 Vnz nz 0 dc 0 trrandom(1 3.333u 0 13 7.5)
 R10 nz n9 12k
 R9  n9 0 4.7k
@@ -129,31 +163,26 @@ R46 n15 n13 4.7k
 C13 n13 0 0.1u
 R45 n13 mix 4.7k
 
-* --- mix: R56 330 to ground, ATTACK VR3 500(B) rheostat, R55 47 (mirrors R53/R43 on the body side)
+* --- mix: R56 330 to ground, ATTACK VR3 500(B) rheostat, R55 47
 R56  mix 0 330
 RVR3 mix att {500*(1-attack)+0.1}
 R55  att 0 47
 
-* --- ENV2: R41 22k from TRIG, C12 0.033u, discharged through R42 470k into Q6 base
-R41 trg env2 22k
-C12 env2 0 0.033u
-
-* --- VCAs: saturated transistors as voltage-controlled resistors into IC11a virtual ground
-*     Q12: emitter on shp2 (R53/R43), base from ENV1 via R54 470k; Q6: emitter on att (R55), base from ENV2 via R42 470k
+* --- VCAs (2SC2603 "(S)"): collector on the 47 ohm node, base from the envelope via 470k, emitter into IC11a
 R54 env1 b12 470k
-Q12 vg b12 shp2 Q2SC2603
+Q12 shp2 b12 vg Q2SC2603
 R42 env2 b6 470k
-Q6  vg b6 att Q2SC2603
+Q6  att b6 vg Q2SC2603
 
 * --- IC11a output I/V converter, LEVEL VR4 100k(B) as feedback
 RVR4 vg out {100k*level+100}
 X11a 0 vg out vp vn opamp
 
 .options method=gear reltol=1e-4
-.tran 5u 800m uic
+.tran 5u 800m
 
 .control
 run
-wrdata bd_out.txt v(out) v(tri) v(cv) v(env3) v(env1) v(sq) v(att) v(env2)
+wrdata bd_out.txt v(out) v(tri) v(cv) v(env3) v(env1) v(sq) v(att) v(env2) v(n1) v(n2) v(c7) v(q7c) v(q8c) v(e1) v(ac) v(e9)
 .endc
 .end
