@@ -69,8 +69,8 @@ fn generator_fires_four_teeth_at_the_reference_times() {
 fn reverb_tail_decays_like_the_reference() {
     let hit = render_hit(10);
 
-    assert_close(rms(&hit, 40.0, 80.0), 0.0569, 0.04);
-    assert_close(rms(&hit, 80.0, 150.0), 0.0286, 0.04);
+    assert_close(rms(&hit, 40.0, 80.0), 0.0432, 0.04);
+    assert_close(rms(&hit, 80.0, 150.0), 0.0281, 0.04);
     assert_close(rms(&hit, 150.0, 300.0), 0.0131, 0.04);
 }
 
@@ -78,7 +78,7 @@ fn reverb_tail_decays_like_the_reference() {
 /// rises with the accent code; within 3% of ngspice over the first 40 ms.
 #[test]
 fn level_follows_the_accent_code_like_the_reference() {
-    assert_close(rms(&render_hit(10), 0.0, 40.0), 0.1515, 0.03);
-    assert_close(rms(&render_hit(21), 0.0, 40.0), 0.2574, 0.03);
-    assert_close(rms(&render_hit(47), 0.0, 40.0), 0.5002, 0.03);
+    assert_close(rms(&render_hit(10), 0.0, 40.0), 0.0710, 0.03);
+    assert_close(rms(&render_hit(21), 0.0, 40.0), 0.1300, 0.03);
+    assert_close(rms(&render_hit(47), 0.0, 40.0), 0.2701, 0.03);
 }

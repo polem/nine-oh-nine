@@ -35,20 +35,39 @@ The model uses R221 in series: the TR-808's topology, and Lemus's reading of a c
 - TRIG lifts n4 above −10 V, a sinks and empties C62; when TRIG ends C62 recharges through R229 1M, and b sinks while C62 is below −5 V: a window of 2 ms + 27 ms·ln 3 = 31.7 ms.
 - In the window b pulls p to −10.1 V and c lets R220/D54 charge ENV1 towards ground (τ = 38.5 ms). Each time ENV1 passes p, d releases, Q40 slams ENV1 down through R223 to −14.2 V, and C63 holds it 300 µs.
 - At the window's end b releases: C64 kicks Q40 once more, and c stops the charging, so ENV1 recovers only through R223/R224/R238 (τ ≈ 230 ms).
-- Q38 compares ENV1/32 (R224/R238) with TM's −0.47 V: I_ABC peaks while Q40 is on (110 µA at code 10), then falls by e for every 26 mV ENV1/32 rises.
+- Q38 compares ENV1/32 (R224/R238) with TM's −0.50 V: I_ABC peaks while Q40 is on (90 µA at code 21), then falls by e for every 26 mV ENV1/32 rises.
 - **Teeth (ngspice, code 10): 0, 12.97, 25.59, 31.69 ms**, gaps 13.0 / 12.6 / 6.1 ms. The window (31.7 ms) is right, but the printed C65 makes the period too long, so the last tooth comes only 6.1 ms after the third. The p.9 oscillogram and Lemus's units (0.5/10.8/22.6/32.4 ms) are evenly spaced at about 10.7 ms; that needs C65 about 0.39µ (−17 %, within an electrolytic's tolerance; Lemus fits −17 %). The model now uses 0.39µ: two independent sources (Roland's own oscillogram and measured units) outweigh one printed electrolytic value. ngspice then gives teeth at 0, 11.25, 22.0, 31.75 ms (gaps 11.3 / 10.8 / 9.8 ms).
 
 ## TM
-The ADJUSTMENT was done on `spice/hand_clap.cir`: LEVEL 0.5, accent code 10 (the note gives none; the firmware writes 21 for an unaccented clap, see firmware-reading.md), NOISE as `trrandom(1 3.333u 0 13 7.5)` (`nrand=1`), peak-to-peak of IC28a's output over 400 ms from the hit, three seeds (`.options seed=1..3`), no jack-board load (a plug in MULTI OUT opens the normal contact).
+The ADJUSTMENT was done on `spice/hand_clap.cir`: LEVEL 0.5, accent code 21, NOISE as `trrandom(1 3.333u 0 13 7.5)` (`nrand=1`), peak-to-peak of IC28a's output over 400 ms from the hit, three seeds (`.options seed=1..3`), no jack-board load (a plug in MULTI OUT opens the normal contact). The note gives no accent, but on sequenced steps the firmware gives the clap codes 21 to 47 only (21 on a plain step, see firmware-reading.md), so a technician running a pattern sees code 21. An earlier trim at code 10 gave TM = 0.275, which plays a plain step at 3.9 Vp-p.
 
-| TM | Vp-p, seeds 1 / 2 / 3 | mean |
+| TM | Vp-p at code 21, seeds 1 / 2 / 3 | mean |
 |---|---|---|
-| 0.20 | 0.63 / 0.43 / 0.46 | 0.50 V |
-| 0.255 | 1.86 / 1.28 / 1.43 | 1.52 V |
-| **0.275** | 2.45 / 1.73 / 1.98 | **2.05 V** |
-| 0.31 | 3.55 / 2.82 / 3.10 | 3.15 V |
+| 0.22 | 1.42 / 1.11 / 2.18 | 1.57 V |
+| 0.230 | 1.73 / 1.36 / 2.66 | 1.92 V |
+| **0.232** | 1.80 / 1.41 / 2.76 | **1.99 V** |
+| 0.235 | 1.90 / 1.49 / 2.97 | 2.12 V |
+| 0.24 | 2.08 / 1.64 / 3.25 | 2.32 V |
+| 0.275 | 3.55 / 2.86 / 5.41 | 3.94 V |
 
-**TM = 0.275** of its travel from the −15 V end is the default (`.param tm`, `TM` in Rust). Lemus reads the same note as 0.255 on its netlist and fits 0.30 to a recorded unit. A noise realisation moves Vp-p by ±20 %, so the setting is good to about ±0.01. At 0.275, TM's wiper sits at −10.9 V and Q38's right base at −0.47 V.
+**TM = 0.232** of its travel from the −15 V end is the default (`.param tm`, `TM` in Rust). Lemus reads the same note as 0.255 on its netlist and fits 0.30 to a recorded unit; this trim moves further from that fit. A noise realisation moves Vp-p by ±20 %, so the setting is good to about ±0.01. At 0.232, TM's wiper sits at −11.5 V and Q38's right base at −0.50 V.
+
+TM sets only the OTA path; the reverb path (Q37) does not see it. Lowering it from 0.275 to 0.232 drops the teeth by 6 dB and so lifts the tail against them (ngspice, code 21, 2–4 kHz, 3 seeds, 10 ms windows against the loudest 2 ms of the teeth): −19.1 / −28.3 / −31.3 / −35.1 / −44.9 dB at 50 / 75 / 100 / 150 / 300 ms before, −19.2 / −23.6 / −25.5 / −29.0 / −38.8 dB after.
+
+## The tail against a recording (no schematic cause found)
+A fit to a recording of a real unit put its 2–4 kHz tail at −6 to −12 dB against the teeth at 100–150 ms and −19 dB at 300 ms, and its spectrum +14 dB at 500 Hz. The recording's common tail, measured on kick clicks, is 11 dB above the model at 75 ms. Checked against the scan:
+- **Which path carries the tail** (ngspice, code 21, each path cut in turn with R234 = 1G or C58 = 1f): past 60 ms the tail is all Q37's. The OTA path falls about 0.6 dB/ms after the fourth tooth: I_ABC drops by e per 0.84 V of ENV1, which recovers through R223/R224/R238 with τ = 0.39µ·485k = 190 ms. It is 50 dB down at 100 ms.
+- **The reverb path's spectrum comes from printed values:** IC26b's band-pass (962 Hz, Q 2.1), then R204 1k with C57 0.47µ, a low-pass near 440 Hz, ahead of R205/R203 (3.3k/47). Its 2–4 kHz content is therefore 15–20 dB below its 500 Hz content. C55, C57, R204, R205 and R203 are all legible, and Lemus reads the same.
+- **The reverb envelope:** D52 charges C59 to IC26a's output (6.5 V at code 21, 3.7 V at code 10). R233·C59 and R234·C61 are 47 ms each, and only Q37's base discharges them. All values are legible and nothing is missing.
+- **Code 21 against code 10:** the higher code charges C59 harder and raises I_ABC. At equal TM, the 2–4 kHz tail rises only 1–1.5 dB against the teeth. The code matters through the TM trim (above).
+- **After the trim** (Rust, code 21, 2–4 kHz): −23.9 / −27.5 / −37.4 dB at 100 / 150 / 300 ms. Adding the recording's 11 dB common excess gives about −13 / −16.5 / −26 dB. That leaves 1–10 dB at 100–150 ms and about 7 dB at 300 ms that no schematic element explains (before the trim, 7–17 dB and 14 dB). The 11 dB was measured only at 75 ms; it is not known at 150–300 ms.
+- **p.9, the second source,** read in pixels. The time scale comes from the teeth (3.5 px/ms); the 10-division baseline would give 4.2 px/ms, and teeth 8.8 ms apart. The broadband envelope against the teeth is about −9 dB at 50 ms, −12 at 63, −16 at 74 and −26 at 90. From 105 ms it is below the trace's width, about −35 dB. Against ngspice at TM 0.232 (−18.8 / −15.8 / −17.7 / −20.8 / −22.4 dB at 50 / 63 / 75 / 90 / 100 ms):
+  - p.9 is about 10 dB louder at 50 ms and 4 dB louder at 63 ms. After the fourth tooth it decays at about 0.33 dB/ms, against the model's 0.6.
+  - From 90 ms on it is about 5 dB below the model.
+  - The strokes between the fourth tooth and 85 ms are 2.3–3.5 ms apart (about 300–430 Hz). That is the reverb path's band, not the OTA's 960 Hz.
+  - So p.9 agrees with the recording that the early tail (40–75 ms) is too weak, and disagrees with it from 100 ms on. The model sits between the two.
+
+The open items are inferred elements, not printed ones: Q37's conduction (the (S) part, BR 6, fitted by Lemus), which sets the reverb path's level and how fast it closes, and the BA662A's gain law against I_ABC. Neither is changed on this evidence.
 
 ## Stubbed
 None. The nearest to a stub is the BA662A's I_ABC pin held at a fixed 1.2 V above −15 V (below).
@@ -80,7 +99,7 @@ None. The nearest to a stub is the BA662A's I_ABC pin held at a fixed 1.2 V abov
 | Q37 reverse beta | — | BR 6.5, fitted | BR 6 |
 | BA662A I_ABC pin | pin 1 | `ota rs=450` model | tanh OTA, no input resistance |
 | C65, C57 | 0.47µ printed | −17 %, −19 % fitted to units | C65 0.39µ (p.9), C57 printed |
-| TM | ADJUSTMENT note | 0.255 from the note, 0.30 fitted to a unit | 0.275, the note done on this netlist |
+| TM | ADJUSTMENT note | 0.255 from the note, 0.30 fitted to a unit | 0.232, the note done on this netlist at code 21 |
 | Latch output resistance, jack board | — | 600 Ω, modelled | left out |
 
 ## Rust model versus ngspice
@@ -94,8 +113,8 @@ None. The nearest to a stub is the BA662A's I_ABC pin held at a fixed 1.2 V abov
 | test sine 960 Hz, LEVEL 0.5 | ngspice | Rust |
 |---|---|---|
 | ENV1 resets / output onsets (code 10) | 0, 12.97, 25.59, 31.69 ms / frames 0, 13.0, 25.5, 31.75 | frames 0, 13.0, 25.5, 31.5 |
-| RMS 0–40 ms, code 10 / 21 / 47 | 0.1611 / 0.2785 / 0.5416 V | 0.1590 / 0.2754 / 0.5381 V |
-| RMS 40–80 / 80–150 / 150–300 ms, code 10 | 0.0811 / 0.0300 / 0.0132 V | 0.0827 / 0.0305 / 0.0134 V |
-| I_ABC peak, code 10 / 21 / 47 | 109 / 176 / 311 µA | — |
+| RMS 0–40 ms, code 10 / 21 / 47 | 0.0710 / 0.1300 / 0.2701 V | 0.0716 / 0.1316 / 0.2754 V |
+| RMS 40–80 / 80–150 / 150–300 ms, code 10 | 0.0432 / 0.0281 / 0.0131 V | 0.0442 / 0.0286 / 0.0134 V |
+| I_ABC peak, code 10 / 21 / 47 | 54 / 90 / 169 µA | — |
 | C59 peak, code 10 / 21 / 47 | 3.65 / 6.47 / 12.92 V | — |
-| Vp-p with noise, code 10 | 2.05 V (trrandom, 3 seeds: 1.73–2.45) | 2.12 V (LFSR after 0.2 / 0.3 / 0.45 s of pre-roll: 2.04–2.24) |
+| Vp-p with noise, code 21 | 1.99 V (trrandom, 3 seeds: 1.41–2.76) | 1.67 / 1.74 / 1.61 V (LFSR after 0.2 / 0.3 / 0.45 s of pre-roll) |
