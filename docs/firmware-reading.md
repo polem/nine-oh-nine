@@ -18,6 +18,8 @@ Source: a disassembly of the CPU firmware (µPD7811, 12 MHz crystal) of the user
 - **Guide**: the click writes the RS/CP latch with byte 0x2D (code 22, 0x08D9) or 0x0F (code 7, 0x0902, 0x0921). Which beats take 0x2D was not traced; the model gives it to the bar's first beat.
 - **Not read**: the TOTAL ACCENT pot taper and the A/D reference. The model maps the knob linearly onto 0..255. The accent of hand-played keys was not traced; the model uses the step bases with t = 0.
 
+- Table 2 is 0x02 at index 0, so its code there is 1, not 0. Only MIDI velocity 1 reads it.
+
 ## Clock and tempo
 
 - 48 ticks per quarter. Step lengths: 16th 12, 32nd 6, 8th triplet 16, 16th triplet 8 ticks (0x0908–0x094B).
@@ -36,3 +38,18 @@ Source: a disassembly of the CPU firmware (µPD7811, 12 MHz crystal) of the user
 - Triggers go out on the scan interrupt, period P ≈ 1.92 ms, alternating: BD..MT on one (0x02A2), HT..RD on the next (0x025E). So a step's hits land 0–3.84 ms late, the two groups one interrupt apart. P is the reading's figure; its timer setup was not re-derived.
 - Each voice keeps its own 2 ms TRIG width.
 - The model runs this scan clock free from the machine's start and fires each hit on its group's next interrupt.
+
+## MIDI IN
+
+The receive interrupt (vector 0x0028 → 0x162F) takes one UART byte at a time through a state machine whose state is RAM 0xFF6B; data bytes dispatch through the table at 0x165A, status nibbles through 0x1683. Settings: 0xFF41 receive channel (9, channel 10, at power-up, 0x02FF), bit 2 of 0xFF66 OMNI OFF (clear at power-up), 0xFF74 the channel count M (1, 0x0305).
+
+- **Real time** (0x163F): F8 reaches the clock only in TEMPO MODE MIDI (0x1644, 0x17BD). FA sets the START flag the panel key sets (0x17C5); FB the STOP/CONT one, unless a Song Position Pointer fell past the track's end (0xFF70 = 0xFF, 0x17C9); FC the stop flag (0x17E4). In MIDI mode START and CONTINUE also stop the interval timer (0x17D0), so the machine waits for the first F8. FF (System Reset) is only echoed to MIDI OUT (0x0D08) and does nothing else, like F9, FD and FE.
+- **Note On** (0x16A3): 9n is taken with OMNI ON, else when n − channel < M, unsigned (0x16AC–0x16B8). The key byte is stored, the velocity byte fires, and the state returns to the key: running status (0x172A). Keys outside 35–51 and velocity 0 are dropped (0x172D–0x1736). Note Off and every other channel message leave the state idle, so their data bytes are ignored.
+- **Key map**: a 17-byte table at 0x173B, one byte per key from 35, low 3 bits the accent latch, high nibble the trigger bit. It matches p.15.
+- **Velocity → accent** (0x174C–0x1760): the latch byte is `table[velocity >> 1]`, the 0x1F80 curve for latches 0–5 (BD, SD, LT, MT, HT, RS/CP), the linear 0x1FC0 table for the hi-hat and cymbals. The velocity takes the place of the sequencer's base + t: code = table[v >> 1] >> 1. Velocity 80 (0x50) gives a strong unaccented step's code, 50 (0x32) a weak one's, 64 (0x40) a cymbal's; 127 gives 63 on every voice, above the 47 or 55 the sequencer reaches. The trigger bit is ORed into 0xFF08 (BD..HT) or 0xFF09 (RS, CP, hi-hat, cymbals) for the scan interrupt to send (0x1761–0x177D), so a MIDI note goes out like a key hit. The closed hi-hat sets the select bit with its trigger (byte 0x0C at 0x1287), the open one clears it (0x1774): of the two, the last received sounds.
+- **Mode messages** (0x16BC, 0x1787): Bn is taken only on the set channel, OMNI ON or not. 124 and 125 with value 0 turn OMNI off and on; 126 sets M to its value, 0 counting as 1; 127 with value 0 sets M = 1. Other controllers are ignored, the state staying on the controller number.
+- **Panel**: holding SHUFFLE/FLAM in track play shows the channel, 0 for OMNI (0x048B); a main key sets it, OMNI off, M = 1 (0x047B–0x0488). SHIFT + TEMPO MODE cycles INT → MIDI → DIN (0x147B).
+- **Timing Clock** (0x17F8): each F8 resets the free counter ECNT, ticks the sequencer (0x12A8) and counts a tick owed in 0xFF5B. The timer interrupt (0x010B) pays an owed tick at ETM1 = half the last F8 interval (0x1804: ECNT / 2), a quarter when the previous tick is still owed. So the 48 ticks per quarter follow the 24 clocks, every odd tick interpolated from the last interval. START and CONTINUE leave the count at 0xFF (0x0C88), so the first F8 reuses the stored interval.
+- **Song Position Pointer** (0x16F8–0x1715): taken when stopped (bit 6 of 0xFF64) and, per p.15, in track play (bit 7 of 0xFF63); stored at 0xFF51 as 14 bits. The main loop (0x050F → 0x1A6E) walks the track adding each measure's last step × MIDI clocks per step, 6, 3, 8 or 4 by scale (table 0x1B53), finds the measure, step and remainder, and CONTINUE plays from there. Past the end it sets 0xFF70 = 0xFF, refusing CONTINUE, unless bit 5 of 0xFF2E is set, when it walks the track again (0x1B28). That bit was not identified; the model always refuses.
+- **Song Select** (0x1719, 0x11D6): taken when stopped; 0..7 pick the bank (bit 2) and track (bits 0–1) and enter track play; higher numbers are dropped.
+- **Not modelled**: System Exclusive (bank transfer), MIDI OUT and its echo of what is received, DIN sync (DIN mode stops the clock), and the owed ticks a MIDI stop lets play out (0x17EA).

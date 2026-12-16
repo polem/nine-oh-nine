@@ -4,6 +4,7 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU16, AtomicU32, Ordering};
 
+use crate::midi::Event;
 use crate::memory::{
     ACCENTABLE, FLAMMABLE, INSTRUMENTS, Memory, Note, PATTERNS_PER_GROUP, PatternId, Scale, Settings, TOTAL_ACCENT,
 };
@@ -97,8 +98,7 @@ const CYMBAL_BASE: u8 = 0x40;
 const GUIDE_BAR_CODE: u8 = 0x2D >> 1;
 const GUIDE_BEAT_CODE: u8 = 0x0F >> 1;
 
-/// Accent DAC code of a hit, `t` being TOTAL ACCENT on an accented step and 0 otherwise. Hi-hat and
-/// cymbals read the linear table at 0x1FC0, whose code is its index.
+/// Accent DAC code of a hit, `t` being TOTAL ACCENT on an accented step and 0 otherwise.
 pub fn accent_code(track: usize, strong: bool, t: u8) -> u8 {
     let base = match track {
         OPEN_HI_HAT.. => CYMBAL_BASE,
@@ -106,8 +106,14 @@ pub fn accent_code(track: usize, strong: bool, t: u8) -> u8 {
         _ if strong => STRONG_BASE,
         _ => WEAK_BASE,
     };
-    let index = (base + t) >> 1;
-    if track >= CLOSED_HI_HAT { index } else { ACCENT_CURVE[index as usize] >> 1 }
+    latch_code(track, base + t)
+}
+
+/// Accent DAC code that `level` (a step's base + t, or a MIDI velocity) reads from the track's table:
+/// 0x1F80, or for hi-hat and cymbals the linear 0x1FC0, whose code is its index but 1 at index 0.
+pub fn latch_code(track: usize, level: u8) -> u8 {
+    let index = level >> 1;
+    if track >= CLOSED_HI_HAT { index.max(1) } else { ACCENT_CURVE[index as usize] >> 1 }
 }
 
 /// TOTAL ACCENT knob to t, its A/D reading >> 3. The pot taper and A/D reference are unknown, so the
@@ -141,6 +147,30 @@ pub fn shuffle_ticks(settings: Settings, step: usize) -> u32 {
         Scale::ThirtySecond => s >> 1,
         Scale::EighthTriplet | Scale::SixteenthTriplet => 0,
     }
+}
+
+/// Clock source picked by SHIFT + TEMPO MODE, INT → MIDI → DIN (Owner's Manual, synchronization).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TempoMode {
+    Internal,
+    Midi,
+    Din,
+}
+
+impl TempoMode {
+    const ALL: [TempoMode; 3] = [TempoMode::Internal, TempoMode::Midi, TempoMode::Din];
+
+    pub fn next(self) -> Self {
+        Self::ALL[(self as usize + 1) % 3]
+    }
+}
+
+/// Where the next STOP/CONT starts a track: none, or measure + 1 with step and tick, or past its end.
+const NO_JUMP: u32 = 0;
+const PAST_END: u32 = u32::MAX;
+
+fn pack_jump(measure: usize, step: usize, tick: u32) -> u32 {
+    measure as u32 + 1 | (step as u32) << 16 | tick << 24
 }
 
 /// The front-panel operating mode, picked by PATTERN and TRACK keys with or without SHIFT (p.9, 14–15, 18).
@@ -199,13 +229,18 @@ pub struct Shared {
     cycle: AtomicBool,
     guide: AtomicBool,
     tap_write: AtomicBool,
-    /// Measure + 1 that the next STOP/CONT starts from (p.18); 0 for none.
-    jump: AtomicU16,
+    /// Where the next STOP/CONT starts the track (p.18), set by a measure number or a Song Position Pointer.
+    jump: AtomicU32,
     playhead: AtomicU8,
     playing: AtomicU8,
     measure: AtomicU16,
     /// Main keys played by hand: instrument bits, and accent bits shifted by 16.
     pad_hits: AtomicU32,
+    tempo_mode: AtomicU8,
+    /// MIDI receive channel 0..=15, OMNI, and the channel count M of MONO mode (service notes p.15).
+    midi_channel: AtomicU8,
+    midi_omni: AtomicBool,
+    midi_voices: AtomicU8,
 }
 
 impl Default for Shared {
@@ -240,11 +275,15 @@ impl Shared {
             cycle: AtomicBool::new(false),
             guide: AtomicBool::new(false),
             tap_write: AtomicBool::new(false),
-            jump: AtomicU16::new(0),
+            jump: AtomicU32::new(NO_JUMP),
             playhead: AtomicU8::new(0),
             playing: AtomicU8::new(0),
             measure: AtomicU16::new(0),
             pad_hits: AtomicU32::new(0),
+            tempo_mode: AtomicU8::new(TempoMode::Internal as u8),
+            midi_channel: AtomicU8::new(9),
+            midi_omni: AtomicBool::new(true),
+            midi_voices: AtomicU8::new(1),
         }
     }
 
@@ -306,7 +345,7 @@ impl Shared {
     }
     /// START: plays the selection from its beginning.
     pub fn start(&self) {
-        self.jump.store(0, Ordering::Relaxed);
+        self.jump.store(NO_JUMP, Ordering::Relaxed);
         self.restart.store(true, Ordering::Relaxed);
         self.set_running(true);
     }
@@ -316,7 +355,64 @@ impl Shared {
     }
     /// The next STOP/CONT plays the track from `measure` (p.18).
     pub fn jump_to(&self, measure: usize) {
-        self.jump.store(measure as u16 + 1, Ordering::Relaxed);
+        self.jump.store(pack_jump(measure, 0, 0), Ordering::Relaxed);
+    }
+    /// MIDI Song Position Pointer, in sixteenths: only stopped in track play (p.15). It finds the measure,
+    /// step and tick the next STOP/CONT plays from, adding each measure's steps × MIDI clocks per step
+    /// (firmware 0x1A6E–0x1B79). Past the track's end the MIDI Continue is refused.
+    pub fn song_position(&self, sixteenths: u16) {
+        let s = self.selection();
+        if self.running() || s.mode != Mode::TrackPlay {
+            return;
+        }
+        let mut clocks = u32::from(sixteenths) * 6;
+        for measure in 0..self.memory.track_len(s.bank, s.track) {
+            let settings = self.memory.settings(s.bank, self.memory.measure(s.bank, s.track, measure));
+            let per_step = step_ticks(settings.scale) / 2;
+            let length = settings.last_step as u32 * per_step;
+            if clocks < length {
+                let jump = pack_jump(measure, (clocks / per_step) as usize, clocks % per_step * 2);
+                self.jump.store(jump, Ordering::Relaxed);
+                return;
+            }
+            clocks -= length;
+        }
+        self.jump.store(PAST_END, Ordering::Relaxed);
+    }
+    /// MIDI Song Select: songs 0..=7 are tracks 1–4 of banks I and II, taken only when stopped (p.15).
+    pub fn song_select(&self, song: u8) {
+        if !self.running() && song < 8 {
+            let (bank, track) = (song as usize >> 2, song as usize & 3);
+            self.select(Selection { mode: Mode::TrackPlay, bank, track, ..self.selection() });
+        }
+    }
+    pub fn tempo_mode(&self) -> TempoMode {
+        TempoMode::ALL[self.tempo_mode.load(Ordering::Relaxed) as usize]
+    }
+    pub fn set_tempo_mode(&self, mode: TempoMode) {
+        self.tempo_mode.store(mode as u8, Ordering::Relaxed);
+    }
+    pub fn midi_channel(&self) -> u8 {
+        self.midi_channel.load(Ordering::Relaxed)
+    }
+    pub fn midi_omni(&self) -> bool {
+        self.midi_omni.load(Ordering::Relaxed)
+    }
+    /// The panel's channel setting, which also turns OMNI off and POLY on (firmware 0x047B–0x0488).
+    pub fn set_midi_channel(&self, channel: u8) {
+        self.midi_channel.store(channel & 15, Ordering::Relaxed);
+        self.set_midi_omni(false);
+        self.set_midi_voices(1);
+    }
+    pub fn set_midi_omni(&self, on: bool) {
+        self.midi_omni.store(on, Ordering::Relaxed);
+    }
+    pub fn set_midi_voices(&self, count: u8) {
+        self.midi_voices.store(count, Ordering::Relaxed);
+    }
+    /// Whether Note On on `channel` triggers: all with OMNI on, else channels set..set + M - 1 (0x16AC).
+    pub fn midi_receives(&self, channel: u8) -> bool {
+        self.midi_omni() || channel.wrapping_sub(self.midi_channel()) < self.midi_voices.load(Ordering::Relaxed)
     }
     pub fn cycle(&self) -> bool {
         self.cycle.load(Ordering::Relaxed)
@@ -393,6 +489,12 @@ pub struct Machine {
     due: [Option<u8>; INSTRUMENTS],
     flams: [Option<u8>; FLAMMABLE],
     flam_count: Option<u8>,
+    /// MIDI clock (firmware 0x17F8, 0x010B): ticks owed between clocks, half the last clock interval, the
+    /// samples since that clock (none after START/CONTINUE) and until the next owed tick.
+    owed_ticks: u8,
+    half_clock: f64,
+    since_clock: Option<f64>,
+    to_owed_tick: f64,
 }
 
 impl Machine {
@@ -421,6 +523,10 @@ impl Machine {
             due: [None; INSTRUMENTS],
             flams: [None; FLAMMABLE],
             flam_count: None,
+            owed_ticks: 0,
+            half_clock: 0.0,
+            since_clock: None,
+            to_owed_tick: 0.0,
         };
         machine.rewind();
         machine
@@ -429,26 +535,31 @@ impl Machine {
     /// Fills `out` with mono samples at digital full scale.
     pub fn render(&mut self, out: &mut [f32]) {
         self.apply_knobs();
-        let running = self.shared.running();
-        if self.shared.restart.swap(false, Ordering::Relaxed) {
-            self.rewind();
-        } else if running && !self.running {
-            if let Some(measure) = self.shared.jump.swap(0, Ordering::Relaxed).checked_sub(1) {
-                self.rewind();
-                self.go_to_measure(measure as usize);
-            }
-        }
-        self.running = self.shared.running();
+        self.follow_transport();
         self.trigger_pads();
 
         let volume = self.shared.volume() as f64;
+        let tempo_mode = self.shared.tempo_mode();
         for sample in out {
-            if self.running {
+            if self.running && tempo_mode == TempoMode::Internal {
                 while self.running && self.samples_to_next_tick <= 0.0 {
                     self.clock_tick();
                     self.samples_to_next_tick += tick_micros(self.shared.tempo()) as f64 * self.sample_rate / 1e6;
                 }
                 self.samples_to_next_tick -= 1.0;
+            }
+            if tempo_mode == TempoMode::Midi {
+                if let Some(since) = &mut self.since_clock {
+                    *since += 1.0;
+                }
+                if self.owed_ticks > 0 {
+                    self.to_owed_tick -= 1.0;
+                    if self.to_owed_tick <= 0.0 {
+                        self.owed_ticks -= 1;
+                        self.to_owed_tick = self.half_clock;
+                        self.midi_tick();
+                    }
+                }
             }
             if self.samples_to_next_scan <= 0.0 {
                 self.scan();
@@ -458,6 +569,74 @@ impl Machine {
             let noise = self.noise.next();
             let mix: f64 = self.voices.iter_mut().map(|v| v.process(noise)).sum();
             *sample = (volume * mix / VOLTS_AT_FULL_SCALE) as f32;
+        }
+    }
+
+    /// Applies START, STOP/CONT and a pending jump; runs between renders.
+    fn follow_transport(&mut self) {
+        let running = self.shared.running();
+        if self.shared.restart.swap(false, Ordering::Relaxed) {
+            self.rewind();
+        } else if running && !self.running {
+            let jump = self.shared.jump.swap(NO_JUMP, Ordering::Relaxed);
+            if jump != NO_JUMP && jump != PAST_END {
+                self.rewind();
+                self.go_to_measure((jump & 0xFFFF) as usize - 1);
+                self.step = (jump >> 16 & 0xFF) as usize;
+                self.tick = jump >> 24;
+                self.settings = self.shared.memory.settings(self.bank, self.pattern);
+            }
+        }
+        self.running = self.shared.running();
+    }
+
+    /// A received MIDI event, applied at its place in the stream: render up to it, then call this.
+    pub fn midi(&mut self, event: Event) {
+        match event {
+            Event::Note { track, velocity } => {
+                self.due[track] = Some(latch_code(track, velocity));
+                // The hi-hat's open/closed select is one latch bit: the last note received sets it (0x176C).
+                match track {
+                    CLOSED_HI_HAT => self.due[OPEN_HI_HAT] = None,
+                    OPEN_HI_HAT => self.due[CLOSED_HI_HAT] = None,
+                    _ => {}
+                }
+            }
+            // The first clock after START/CONTINUE reuses the last interval (0x0C88 sets the count to 0xFF).
+            Event::Clock if self.shared.tempo_mode() == TempoMode::Midi => {
+                if let Some(since) = self.since_clock {
+                    self.half_clock = since / 2.0;
+                }
+                self.since_clock = Some(0.0);
+                self.owed_ticks = self.owed_ticks.saturating_add(1);
+                self.to_owed_tick = if self.owed_ticks == 1 { self.half_clock } else { self.half_clock / 2.0 };
+                self.midi_tick();
+            }
+            Event::Clock => {}
+            Event::Start => {
+                self.shared.start();
+                self.wait_for_clock();
+            }
+            Event::Continue if self.shared.jump.load(Ordering::Relaxed) == PAST_END => {}
+            Event::Continue => {
+                self.shared.set_running(true);
+                self.wait_for_clock();
+            }
+            Event::Stop => self.shared.set_running(false),
+            Event::SongPosition(sixteenths) => self.shared.song_position(sixteenths),
+            Event::SongSelect(song) => self.shared.song_select(song),
+        }
+        self.follow_transport();
+    }
+
+    fn wait_for_clock(&mut self) {
+        self.owed_ticks = 0;
+        self.since_clock = None;
+    }
+
+    fn midi_tick(&mut self) {
+        if self.running {
+            self.clock_tick();
         }
     }
 
@@ -956,5 +1135,95 @@ mod tests {
         let hits = play(&shared, 140_000);
 
         assert_eq!(times(&hits[0]), vec![0, 67_200, 134_400]);
+    }
+
+    #[test]
+    fn a_midi_velocity_reads_the_accent_table_at_half_its_value() {
+        let codes = [latch_code(BD, 1), latch_code(BD, 80), latch_code(BD, 127), latch_code(CH, 1), latch_code(CH, 127)];
+
+        assert_eq!(codes, [2, 21, 63, 1, 63]);
+    }
+
+    #[test]
+    fn a_midi_note_fires_on_its_group_scan_interrupt() {
+        let shared = at_179();
+        let (mut machine, hits, _) = machine(&shared);
+
+        machine.render(&mut vec![0.0; 1000]);
+        machine.midi(Event::Note { track: HT, velocity: 127 });
+        machine.render(&mut vec![0.0; 1000]);
+
+        assert_eq!(*hits[2].lock().unwrap(), vec![(1056, accent_dac_volts(63))]);
+    }
+
+    #[test]
+    fn in_midi_tempo_mode_the_sequencer_waits_for_midi_clocks() {
+        let shared = at_179();
+        shared.set_tempo_mode(TempoMode::Midi);
+        shared.toggle_step(BD, 0);
+
+        let hits = play(&shared, 5000);
+
+        assert!(hits[0].is_empty());
+    }
+
+    #[test]
+    fn each_midi_clock_ticks_twice_the_second_tick_half_way_to_the_next_clock() {
+        let shared = at_179();
+        shared.set_tempo_mode(TempoMode::Midi);
+        shared.toggle_step(BD, 0);
+        shared.toggle_step(BD, 1);
+        set(&shared, 0, |s| s.shuffle = 2);
+        let (mut machine, hits, _) = machine(&shared);
+
+        machine.midi(Event::Start);
+        for _ in 0..8 {
+            machine.midi(Event::Clock);
+            machine.render(&mut vec![0.0; 1000]);
+        }
+
+        assert_eq!(times(&hits[0].lock().unwrap()), vec![0, 6528]);
+    }
+
+    #[test]
+    fn midi_continue_plays_the_track_from_the_song_position() {
+        let shared = at_179();
+        shared.memory().set_note(0, 0, BD, 0, ON);
+        shared.memory().set_note(0, 1, SD, 2, ON);
+        shared.memory().enter_measure(0, 0, 0, 0);
+        shared.memory().enter_measure(0, 0, 1, 1);
+        shared.select(Selection { mode: Mode::TrackPlay, ..Selection::default() });
+        let (mut machine, hits, _) = machine(&shared);
+        shared.set_running(false);
+
+        machine.midi(Event::SongPosition(17));
+        machine.midi(Event::Continue);
+        machine.render(&mut vec![0.0; 5000]);
+
+        assert_eq!((times(&hits[0].lock().unwrap()), times(&hits[1].lock().unwrap())), (vec![], vec![4224]));
+    }
+
+    #[test]
+    fn midi_continue_is_refused_after_a_song_position_past_the_track_end() {
+        let shared = at_179();
+        shared.memory().enter_measure(0, 0, 0, 0);
+        shared.select(Selection { mode: Mode::TrackPlay, ..Selection::default() });
+        let (mut machine, _, _) = machine(&shared);
+        shared.set_running(false);
+
+        machine.midi(Event::SongPosition(16));
+        machine.midi(Event::Continue);
+
+        assert!(!shared.running());
+    }
+
+    #[test]
+    fn song_select_picks_a_track_of_either_bank_when_stopped() {
+        let shared = at_179();
+
+        shared.song_select(5);
+
+        let s = shared.selection();
+        assert_eq!((s.mode, s.bank, s.track), (Mode::TrackPlay, 1, 1));
     }
 }

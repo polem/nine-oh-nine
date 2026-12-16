@@ -172,7 +172,8 @@ impl Operator {
             Key::FwdBankI => self.shifted(|this| this.bank(0), |this| this.move_cursor(1)),
             Key::AvailableBankII => self.shifted(|this| this.bank(1), |this| this.show = Show::Available),
             Key::CycleGuide => self.shifted(Self::last_measure, Self::cycle_guide),
-            Key::ExtInst | Key::TapeSync => self.hold = None,
+            Key::TapeSync => self.shifted(|this| this.shared.set_tempo_mode(this.shared.tempo_mode().next()), |this| this.hold = None),
+            Key::ExtInst => self.hold = None,
         }
     }
 
@@ -211,6 +212,10 @@ impl Operator {
                 self.hold = None;
             }
             Some(Hold::LastStep) => self.edit_settings(|s| s.last_step = key + 1),
+            Some(Hold::ShuffleFlam) if self.mode() == Mode::TrackPlay => {
+                self.shared.set_midi_channel(key as u8);
+                self.hold = None;
+            }
             Some(Hold::ShuffleFlam) => match key {
                 0..7 => self.edit_settings(|s| s.shuffle = key + 1),
                 7 => self.edit_settings(|s| s.flam = 7),
@@ -494,6 +499,7 @@ impl Operator {
             (Show::Available, _) => memory.available(s.bank),
             (_, Some(n)) => n,
             _ if self.hold == Some(Hold::Tempo) => self.shared.tempo().round() as usize,
+            _ if self.hold == Some(Hold::ShuffleFlam) && s.mode == Mode::TrackPlay => self.midi_channel(),
             _ => match s.mode {
                 Mode::PatternPlay | Mode::PatternWrite => self.shared.tempo().round() as usize,
                 Mode::TrackPlay if self.track_len() == 0 => 0,
@@ -503,6 +509,11 @@ impl Operator {
             },
         };
         format!("{value:!>3}")
+    }
+
+    /// MIDI receive channel 1–16, or 0 for OMNI (Owner's Manual, Setting the MIDI Channel).
+    fn midi_channel(&self) -> usize {
+        if self.shared.midi_omni() { 0 } else { self.shared.midi_channel() as usize + 1 }
     }
 
     pub fn led(&self, key: Key) -> Led {
@@ -561,6 +572,7 @@ impl Operator {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use tr909::machine::TempoMode;
 
     fn operator() -> Operator {
         Operator::new(Arc::new(Shared::default()))
@@ -649,6 +661,24 @@ mod tests {
 
         assert_eq!((op.shared.memory().measure(0, 1, 0), op.shared.memory().measure(0, 1, 1)), (3, 16));
         assert_eq!(op.display(), "!!3");
+    }
+
+    #[test]
+    fn shuffle_flam_and_a_main_key_in_track_play_set_the_midi_channel_with_omni_off() {
+        let mut op = operator();
+        press(&mut op, &[Key::Track(0), Key::ShuffleFlam]);
+        let omni = op.display();
+        press(&mut op, &[Key::Main(3), Key::ShuffleFlam]);
+
+        assert_eq!((omni, op.display()), ("!!0".into(), "!!4".into()));
+    }
+
+    #[test]
+    fn shift_tempo_mode_cycles_int_midi_din() {
+        let mut op = operator();
+        press(&mut op, &[Key::Shift, Key::TapeSync, Key::Shift, Key::TapeSync]);
+
+        assert_eq!(op.shared.tempo_mode(), TempoMode::Din);
     }
 
     #[test]

@@ -1,6 +1,7 @@
 pub mod bass_drum;
 pub mod hand_clap;
 mod linear;
+pub mod midi;
 pub mod machine;
 pub mod memory;
 pub mod noise;

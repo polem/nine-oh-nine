@@ -1,12 +1,13 @@
 //! Line commands read from the named pipe at $TR909_CONTROL, so a script can play the machine live:
 //! `row BD x...x...x...x...`, `accents ..x...x...x...x.`, `knob <section> <knob> <0..1>`,
-//! `tempo <bpm>`, `total <0..1>`, `volume <0..1>`, `shuffle <1..7>`, `hit <track>`, `start`, `stop`.
+//! `tempo <bpm>`, `total <0..1>`, `volume <0..1>`, `shuffle <1..7>`, `hit <track>`, `start`, `stop`,
+//! `tempo-mode int|midi|din`.
 
 use std::fs::File;
 use std::io::{BufRead, BufReader};
 use std::sync::Arc;
 
-use tr909::machine::{STEPS, Shared, TRACKS};
+use tr909::machine::{STEPS, Shared, TRACKS, TempoMode};
 use tr909::memory::Settings;
 
 pub fn listen(shared: Arc<Shared>) {
@@ -55,6 +56,11 @@ fn apply(shared: &Shared, line: &str) -> Result<(), String> {
         }
         ["start"] => shared.start(),
         ["stop"] => shared.set_running(false),
+        ["tempo-mode", mode] => {
+            let modes = [("int", TempoMode::Internal), ("midi", TempoMode::Midi), ("din", TempoMode::Din)];
+            let (_, mode) = modes.into_iter().find(|(name, _)| name == mode).ok_or("unknown tempo mode")?;
+            shared.set_tempo_mode(mode);
+        }
         ["hit", track] => shared.hit(track_index(track)?, false),
         _ => return Err("unknown command".into()),
     }

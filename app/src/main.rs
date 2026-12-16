@@ -1,5 +1,6 @@
 mod audio;
 mod control;
+mod midi;
 mod operation;
 mod panel;
 
@@ -23,7 +24,8 @@ fn main() {
     load_deep_house_groove(&shared, seed, false);
     shared.select(Selection { first: 1, last: 1, ..Selection::default() });
     load_detroit_techno_groove(&shared, seed, true);
-    let _stream = audio::start(shared.clone());
+    let (_midi, queues) = midi::open(&shared);
+    let _stream = audio::start(shared.clone(), queues);
     control::listen(shared.clone());
     application().run(move |cx: &mut App| {
         keep_memory(shared.clone(), path, cx);

@@ -6515,6 +6515,8 @@ dependencies = [
  "gpui",
  "gpui_platform",
  "image",
+ "midir",
+ "rtrb",
  "tr909",
 ]
 
