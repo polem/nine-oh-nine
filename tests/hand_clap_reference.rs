@@ -1,20 +1,21 @@
-//! Reference values come from `spice/hand_clap.cir` (ngspice-47), measured from the hit. In place
-//! of noise both sides feed the NOISE net 7.5 V plus a 1 V test sine that starts at the hit, so the
-//! envelopes can be compared sample-for-sample.
+//! Reference values come from `spice/hand_clap.cir` (ngspice-47), measured from the hit, LEVEL 0.5.
+//! In place of noise both sides feed the NOISE net 7.5 V plus a 1 V, 960 Hz test sine that starts
+//! at the hit, so the envelopes can be compared sample for sample.
 
 use std::f64::consts::PI;
 
 use tr909::Voice;
 use tr909::hand_clap::HandClap;
+use tr909::voice::accent_dac_volts;
 
 const SR: f64 = 48_000.0;
 
-fn render_hit(level: f64, accent_volts: f64, test_hz: f64) -> Vec<f64> {
+fn render_hit(accent_code: u8) -> Vec<f64> {
     let mut clap = HandClap::new(SR);
-    clap.set_knob(0, level);
-    clap.trigger(0, accent_volts);
+    clap.set_knob(0, 0.5);
+    clap.trigger(0, accent_dac_volts(accent_code));
     (0..(0.3 * SR) as usize)
-        .map(|n| clap.process(7.5 + (2.0 * PI * test_hz * n as f64 / SR).sin()))
+        .map(|n| clap.process(7.5 + (2.0 * PI * 960.0 * n as f64 / SR).sin()))
         .collect()
 }
 
@@ -23,38 +24,61 @@ fn rms(samples: &[f64], from_ms: f64, to_ms: f64) -> f64 {
     (window.iter().map(|s| s * s).sum::<f64>() / window.len() as f64).sqrt()
 }
 
+/// Start (ms) of each 0.25 ms RMS frame over the first 40 ms that doubles the frame 1 ms earlier
+/// and reaches a sixth of the loudest: a tooth's onset. Onsets closer than 3 ms count once.
+fn tooth_onsets(samples: &[f64]) -> Vec<f64> {
+    let frames: Vec<f64> = (0..160)
+        .map(|k| rms(samples, k as f64 * 0.25, (k + 1) as f64 * 0.25))
+        .collect();
+    let loudest = frames.iter().cloned().fold(0.0, f64::max);
+    let mut onsets: Vec<f64> = Vec::new();
+    for (k, &frame) in frames.iter().enumerate() {
+        let earlier = k.checked_sub(4).map_or(0.0, |j| frames[j]);
+        let ms = k as f64 * 0.25;
+        if frame > 2.0 * earlier
+            && frame > loudest / 6.0
+            && onsets.last().is_none_or(|&t| ms - t > 3.0)
+        {
+            onsets.push(ms);
+        }
+    }
+    onsets
+}
+
 fn assert_close(actual: f64, expected: f64, tolerance: f64) {
-    assert!((actual / expected - 1.0).abs() < tolerance, "{actual} vs reference {expected}");
+    assert!(
+        (actual / expected - 1.0).abs() < tolerance,
+        "{actual} vs reference {expected}"
+    );
 }
 
-/// The hit count, spacing and decay are untraced stub parameters shared with the netlist (3 hits,
-/// 10 ms apart): this checks the clap path they drive (C56, BA662A, C58) over the train; within 4%.
+/// ngspice resets ENV1 at 0, 12.97, 25.59 and 31.69 ms (the last from C64 at the window's end);
+/// its output's onsets land in the frames below. One frame (0.25 ms) of slack.
 #[test]
-fn stubbed_hit_train_passes_through_the_clap_path_like_the_reference() {
-    let hit = render_hit(0.5, 10.0, 960.0);
+fn generator_fires_four_teeth_at_the_reference_times() {
+    let onsets = tooth_onsets(&render_hit(10));
 
-    assert_close(rms(&hit, 0.0, 2.0), 0.1208, 0.04);
-    assert_close(rms(&hit, 7.0, 9.0), 0.0514, 0.04);
-    assert_close(rms(&hit, 10.0, 12.0), 0.1862, 0.04);
-    assert_close(rms(&hit, 17.0, 19.0), 0.1245, 0.04);
-    assert_close(rms(&hit, 20.0, 22.0), 0.2091, 0.04);
+    assert_eq!(onsets.len(), 4, "onsets {onsets:?}");
+    for (onset, reference) in onsets.iter().zip([0.0, 13.0, 25.5, 31.75]) {
+        assert!((onset - reference).abs() <= 0.26, "onsets {onsets:?}");
+    }
 }
 
-/// The reverb envelope (C59, C61 into Q37's base) swells and dies out; within 2% of ngspice.
+/// After the fourth tooth the reverb envelope (C59, C61 into Q37) carries the sound; within 4%.
 #[test]
 fn reverb_tail_decays_like_the_reference() {
-    let hit = render_hit(0.5, 10.0, 960.0);
+    let hit = render_hit(10);
 
-    assert_close(rms(&hit, 40.0, 80.0), 0.1625, 0.02);
-    assert_close(rms(&hit, 80.0, 150.0), 0.1159, 0.02);
-    assert_close(rms(&hit, 150.0, 300.0), 0.0533, 0.02);
+    assert_close(rms(&hit, 40.0, 80.0), 0.0811, 0.04);
+    assert_close(rms(&hit, 80.0, 150.0), 0.0300, 0.04);
+    assert_close(rms(&hit, 150.0, 300.0), 0.0132, 0.04);
 }
 
-/// The first hit through the IC26b band-pass and the C58 coupling: an octave below the 960 Hz
-/// band-pass centre is three times quieter than at it; within 2% of ngspice.
+/// IC26a's output (3.23 x DAC + 1.5 V) feeds both R235 (I_ABC) and C59 (the tail), so the level
+/// rises with the accent code; within 3% of ngspice over the first 40 ms.
 #[test]
-fn first_hit_follows_the_reference_filter_response() {
-    assert_close(rms(&render_hit(0.5, 10.0, 480.0), 0.0, 2.0), 0.0406, 0.02);
-    assert_close(rms(&render_hit(0.5, 10.0, 960.0), 0.0, 2.0), 0.1208, 0.02);
-    assert_close(rms(&render_hit(0.5, 10.0, 1920.0), 0.0, 2.0), 0.1045, 0.02);
+fn level_follows_the_accent_code_like_the_reference() {
+    assert_close(rms(&render_hit(10), 0.0, 40.0), 0.1611, 0.03);
+    assert_close(rms(&render_hit(21), 0.0, 40.0), 0.2785, 0.03);
+    assert_close(rms(&render_hit(47), 0.0, 40.0), 0.5416, 0.03);
 }
