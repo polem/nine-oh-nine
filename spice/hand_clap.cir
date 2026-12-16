@@ -77,7 +77,7 @@ R228 p 0 5.6k
 Xc m5 ob oc vn cmp
 R220 oc 0 82k
 D54 oc env1 D1SS133
-C65 env1 0 0.47u
+C65 env1 0 0.39u   ; printed 0.47u: 0.39u gives the evenly spaced teeth of p.9 (hand-clap-reading.md)
 * d (10-, 11+, out 13): released once ENV1 (through R225 1M, C63 220p) passes p; R222 10k then
 *     turns Q40 on and R223 330 slams ENV1 down. C64 0.001 / R226 68k kick Q40 at the window's end
 R225 env1 dp 1Meg

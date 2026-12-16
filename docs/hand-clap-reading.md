@@ -36,7 +36,7 @@ The model uses R221 in series: the TR-808's topology, and Lemus's reading of a c
 - In the window b pulls p to −10.1 V and c lets R220/D54 charge ENV1 towards ground (τ = 38.5 ms). Each time ENV1 passes p, d releases, Q40 slams ENV1 down through R223 to −14.2 V, and C63 holds it 300 µs.
 - At the window's end b releases: C64 kicks Q40 once more, and c stops the charging, so ENV1 recovers only through R223/R224/R238 (τ ≈ 230 ms).
 - Q38 compares ENV1/32 (R224/R238) with TM's −0.47 V: I_ABC peaks while Q40 is on (110 µA at code 10), then falls by e for every 26 mV ENV1/32 rises.
-- **Teeth (ngspice, code 10): 0, 12.97, 25.59, 31.69 ms**, gaps 13.0 / 12.6 / 6.1 ms. The window (31.7 ms) is right, but the printed C65 makes the period too long, so the last tooth comes only 6.1 ms after the third. The p.9 oscillogram and Lemus's units (0.5/10.8/22.6/32.4 ms) are evenly spaced at about 10.7 ms; that needs C65 about 0.39µ (−17 %, within an electrolytic's tolerance; Lemus fits −17 %). The model keeps the printed 0.47µ: the scan wins.
+- **Teeth (ngspice, code 10): 0, 12.97, 25.59, 31.69 ms**, gaps 13.0 / 12.6 / 6.1 ms. The window (31.7 ms) is right, but the printed C65 makes the period too long, so the last tooth comes only 6.1 ms after the third. The p.9 oscillogram and Lemus's units (0.5/10.8/22.6/32.4 ms) are evenly spaced at about 10.7 ms; that needs C65 about 0.39µ (−17 %, within an electrolytic's tolerance; Lemus fits −17 %). The model now uses 0.39µ: two independent sources (Roland's own oscillogram and measured units) outweigh one printed electrolytic value. ngspice then gives teeth at 0, 11.25, 22.0, 31.75 ms (gaps 11.3 / 10.8 / 9.8 ms).
 
 ## TM
 The ADJUSTMENT was done on `spice/hand_clap.cir`: LEVEL 0.5, accent code 10 (the note gives none; 10 is an unaccented step), NOISE as `trrandom(1 3.333u 0 13 7.5)` (`nrand=1`), peak-to-peak of IC28a's output over 400 ms from the hit, three seeds (`.options seed=1..3`), no jack-board load (a plug in MULTI OUT opens the normal contact).
@@ -79,7 +79,7 @@ None. The nearest to a stub is the BA662A's I_ABC pin held at a fixed 1.2 V abov
 | Q37 emitter on the virtual ground | read (arrow) | same | adopted |
 | Q37 reverse beta | — | BR 6.5, fitted | BR 6 |
 | BA662A I_ABC pin | pin 1 | `ota rs=450` model | tanh OTA, no input resistance |
-| C65, C57 | 0.47µ printed | −17 %, −19 % fitted to units | printed |
+| C65, C57 | 0.47µ printed | −17 %, −19 % fitted to units | C65 0.39µ (p.9), C57 printed |
 | TM | ADJUSTMENT note | 0.255 from the note, 0.30 fitted to a unit | 0.275, the note done on this netlist |
 | Latch output resistance, jack board | — | 600 Ω, modelled | left out |
 

@@ -40,7 +40,9 @@ const C62: f64 = 0.027e-6;
 const R227: f64 = 2.7e3;
 const R228: f64 = 5.6e3;
 const R220: f64 = 82e3;
-const C65: f64 = 0.47e-6;
+/// Printed 0.47µ/50; 0.39µ (−17 %, an electrolytic's tolerance) gives the evenly spaced teeth of the
+/// p.9 oscillogram and of measured units (hand-clap-reading.md).
+const C65: f64 = 0.39e-6;
 const R225: f64 = 1e6;
 const C63: f64 = 220e-12;
 const R222: f64 = 10e3;

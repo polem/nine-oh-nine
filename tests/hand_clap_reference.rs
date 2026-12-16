@@ -52,14 +52,14 @@ fn assert_close(actual: f64, expected: f64, tolerance: f64) {
     );
 }
 
-/// ngspice resets ENV1 at 0, 12.97, 25.59 and 31.69 ms (the last from C64 at the window's end);
-/// its output's onsets land in the frames below. One frame (0.25 ms) of slack.
+/// With C65 at 0.39µ the ngspice output's teeth start in the frames below, evenly spaced as on p.9;
+/// the last comes from C64 at the window's end. One frame (0.25 ms) of slack.
 #[test]
 fn generator_fires_four_teeth_at_the_reference_times() {
     let onsets = tooth_onsets(&render_hit(10));
 
     assert_eq!(onsets.len(), 4, "onsets {onsets:?}");
-    for (onset, reference) in onsets.iter().zip([0.0, 13.0, 25.5, 31.75]) {
+    for (onset, reference) in onsets.iter().zip([0.0, 11.25, 22.0, 31.75]) {
         assert!((onset - reference).abs() <= 0.26, "onsets {onsets:?}");
     }
 }
@@ -69,16 +69,16 @@ fn generator_fires_four_teeth_at_the_reference_times() {
 fn reverb_tail_decays_like_the_reference() {
     let hit = render_hit(10);
 
-    assert_close(rms(&hit, 40.0, 80.0), 0.0811, 0.04);
-    assert_close(rms(&hit, 80.0, 150.0), 0.0300, 0.04);
-    assert_close(rms(&hit, 150.0, 300.0), 0.0132, 0.04);
+    assert_close(rms(&hit, 40.0, 80.0), 0.0569, 0.04);
+    assert_close(rms(&hit, 80.0, 150.0), 0.0286, 0.04);
+    assert_close(rms(&hit, 150.0, 300.0), 0.0131, 0.04);
 }
 
 /// IC26a's output (3.23 x DAC + 1.5 V) feeds both R235 (I_ABC) and C59 (the tail), so the level
 /// rises with the accent code; within 3% of ngspice over the first 40 ms.
 #[test]
 fn level_follows_the_accent_code_like_the_reference() {
-    assert_close(rms(&render_hit(10), 0.0, 40.0), 0.1611, 0.03);
-    assert_close(rms(&render_hit(21), 0.0, 40.0), 0.2785, 0.03);
-    assert_close(rms(&render_hit(47), 0.0, 40.0), 0.5416, 0.03);
+    assert_close(rms(&render_hit(10), 0.0, 40.0), 0.1515, 0.03);
+    assert_close(rms(&render_hit(21), 0.0, 40.0), 0.2574, 0.03);
+    assert_close(rms(&render_hit(47), 0.0, 40.0), 0.5002, 0.03);
 }
