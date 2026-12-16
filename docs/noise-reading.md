@@ -2,8 +2,8 @@
 
 Source: p.11 "NOISE" (grid D–E / 11–13) and p.6 "NOISE".
 
-- **Clock**: IC31a/b (4070) two-gate astable, R184 10k, C47 100p, R185 33k input resistor → ~455 kHz by 1/(2.2RC). Gate delays at 15 V make the real clock somewhat lower.
-- **Register**: IC32 + IC33 (4006) chained to 32 stages (manual text). Output from IC33's last stage, 0/15 V.
-- **Feedback taps: unresolved.** Read literally, IC31c takes IC32 pin 6 and IC33 pin 6 (stages 12 and 28): x^28 + x^12 + 1 = (x^7 + x^3 + 1)^4, which repeats every ≤508 clocks (~1.1 ms, a ~900 Hz buzz). The manual describes a long cycle, so the read is probably wrong. The model uses x^31 + x^28 + 1 (maximal length, one XOR) until a better scan or a measured unit settles it.
+- **Clock**: IC31a/b (4070) two-gate astable, R184 10k, C47 100p (±20 %), R185 33k input resistor. 1/(2.2RC) gives 455 kHz; Electric Druid gives ~300 kHz for real units (4070 delay at 15 V). Model: 300 kHz.
+- **Register**: IC32 + IC33 (4006). Electric Druid: 31 of the 36 stages are used (the notes' "32 stages" is inaccurate); the output stage is a delayed copy of stage 31, 0/15 V.
+- **Feedback taps**: stages 13 and 31 (Electric Druid), x^31 + x^13 + 1, maximal length (period 2^31 − 1 clocks, about 2 hours at 300 kHz). My literal read of the scan (stages 12 and 28) gave a ~1 ms cycle and was wrong.
 - **Power-up**: D48 / IC31d with C46 4.7µ, R186 100k hold the input high for ~0.5 s, filling the register with ones.
 - At audio rate the model averages the clocked bits over each sample.

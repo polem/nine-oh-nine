@@ -1,13 +1,14 @@
-//! Shared noise generator (p.11 "NOISE", p.6): two 4006 shift registers (IC32, IC33) chained to
-//! 32 stages, XOR feedback from IC31c, clocked by the IC31a/b RC oscillator (R184 10k, C47 100p).
+//! Shared noise generator (p.11 "NOISE", p.6): two 4006 shift registers (IC32, IC33) of which 31
+//! stages are used, XOR feedback from IC31c, clocked by the IC31a/b oscillator (R184 10k, C47 100p).
+//! Stage count, taps and clock rate follow Electric Druid's analysis of the circuit
+//! (https://electricdruid.net/tr-909-noise-generator/); the service notes' "32 stages" is inaccurate.
 
-/// 1 / (2.2 R C) for a two-gate CMOS astable; gate delays at 15 V make the real clock a little lower.
-pub const CLOCK_HZ: f64 = 1.0 / (2.2 * 10e3 * 100e-12);
+/// About 300 kHz on real units (C47 is ±20 %); the 1/(2.2RC) estimate of 455 kHz ignores the
+/// 4070's propagation delay at 15 V.
+pub const CLOCK_HZ: f64 = 300e3;
 pub const HIGH_VOLTS: f64 = 15.0;
-/// IC31c's two feedback taps are not readable in the scan; read literally (stages 12 and 28) they give
-/// x^28 + x^12 + 1 = (x^7 + x^3 + 1)^4, a ~1 ms cycle that contradicts the manual. Until verified this
-/// uses the maximal-length single-XOR register x^31 + x^28 + 1 (docs/noise-reading.md).
-const TAPS: [u32; 2] = [27, 30];
+/// Stages 13 and 31 (counted from 1) into IC31c: the maximal-length register x^31 + x^13 + 1.
+const TAPS: [u32; 2] = [12, 30];
 const OUTPUT_STAGE: u32 = 30;
 
 pub struct NoiseGenerator {

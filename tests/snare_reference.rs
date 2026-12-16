@@ -34,7 +34,7 @@ fn body_envelope_follows_the_reference() {
 }
 
 /// Real noise (ngspice: uniform source with the LFSR's 7.5 V deviation). 100-200 ms after the hit the
-/// body has decayed: ngspice gives 0.208 V RMS at SNAPPY 1 and 0.023 V at SNAPPY 0. 15% covers two
+/// body has decayed: ngspice (noise clocked at 300 kHz) gives 0.265 V RMS at SNAPPY 1 and 0.023 V at SNAPPY 0. 15% covers two
 /// different random sequences over a 100 ms window.
 #[test]
 fn snappy_adds_the_reference_noise_energy() {
@@ -43,6 +43,6 @@ fn snappy_adds_the_reference_noise_energy() {
     let mut noise = NoiseGenerator::new(SR);
     let none = render_hit(0.0, &mut || noise.next());
 
-    assert_close(rms(&full, 100.0, 200.0), 0.208, 0.15);
+    assert_close(rms(&full, 100.0, 200.0), 0.265, 0.15);
     assert_close(rms(&none, 100.0, 200.0), 0.023, 0.15);
 }

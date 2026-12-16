@@ -32,7 +32,7 @@ Ro o out 50
 
 * --- NOISE net (STUB source for the shared 4006 LFSR). Deterministic: DC 7.5 V plus a test sine at the
 *     band-pass centre starting at the hit, used for the references. Random alternative, as bd.cir:
-* Vnz nz 0 dc 0 trrandom(1 20u 0 7.5)
+* Vnz nz 0 dc 0 trrandom(1 3.333u 0 13 7.5)
 Vnz nz 0 dc 7.5 sin(7.5 {ntest} 960 201m)
 
 * --- band-pass IC26b: multiple feedback, R208 47k in, R209 10k to ground, C42/C43 4.7n, R207 150k

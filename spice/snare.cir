@@ -150,7 +150,7 @@ Q49  m51 b49 0 Q2SC2603
 * --- NOISE net (shared 4006 LFSR, 0..15 V). Constant 7.5 V = noise off for deterministic runs.
 Vnz nz 0 dc 7.5
 * Uniform 7.5 +/- 13 V at the 455 kHz clock: same 7.5 V standard deviation as the 0/15 V LFSR bits.
-* Vnz nz 0 dc 0 trrandom(1 2.2u 0 13 7.5)
+* Vnz nz 0 dc 0 trrandom(1 3.333u 0 13 7.5)
 
 * --- Snappy filters: R286 10k / R285 3.3k, C85 0.015u, R302 220k; Sallen-Key low-pass IC40a
 *     (R301, R300 22k, C81 0.0033u, C84 220p); Sallen-Key high-pass IC39a (C76, C75 0.0022u, R276 6.8k, R277 47k)

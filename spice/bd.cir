@@ -121,7 +121,7 @@ C11 e9 c11 0.47u
 R44 c11 mix 22k
 
 * --- click NOISE (STUB source for the shared 4006 LFSR): R10 12k / R9 4.7k, C15 0.47u, R46 4.7k, C13 0.1u, R45 4.7k
-Vnz nz 0 dc 0 trrandom(1 20u 0 7.5)
+Vnz nz 0 dc 0 trrandom(1 3.333u 0 13 7.5)
 R10 nz n9 12k
 R9  n9 0 4.7k
 C15 n9 n15 0.47u
