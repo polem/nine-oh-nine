@@ -1,4 +1,5 @@
 mod audio;
+mod control;
 mod panel;
 
 use std::borrow::Cow;
@@ -12,6 +13,7 @@ fn main() {
     let shared = Arc::new(Shared::default());
     load_detroit_techno_groove(&shared);
     let _stream = audio::start(shared.clone());
+    control::listen(shared.clone());
     application().run(move |cx: &mut App| {
         cx.text_system()
             .add_fonts(vec![
