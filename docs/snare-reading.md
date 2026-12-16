@@ -42,7 +42,7 @@ C69 +3 % sits inside the lock band of both models (ngspice locks from +2 % to be
 | ngspice | 1.498 | 1.499 | 1.500 | 1.501 | 1.500 |
 | Rust | 1.500 | 1.499 | 1.500 | 1.501 | — |
 
-The lock pulls VCO-1 down (TUNE 0.71: 211.0 → 205.2 Hz, ngspice) and raises the bend ratio (1.466 → 1.509 over 2–20 ms). TUNE absorbs the absolute pitch, so the recording's higher partial 1 is no evidence either way.
+The lock pulls VCO-1 down (TUNE 0.71: 211.0 → 205.2 Hz, ngspice) and raises the bend ratio (1.466 → 1.509 over 2–20 ms). TUNE absorbs the absolute pitch, so the recording's higher partial 1 is no evidence either way. The same holds for p.9 (low confidence): it hints at a higher rest pitch and a faster decay, not at the ratio, and the offset moves VCO-1 about 3 % the other way.
 
 ## Inferred, not read
 - **R258 1M**: its value is printed on neither scan. It is taken equal to R267 (1M, read), which does the same job for VCO-2. The old reading's 100k gave 191 / 267 Hz.
@@ -71,17 +71,20 @@ The RE-909 builders report about 1.7 Vpp there on a real TR-909 (knob and accent
 
 At code 47 and SNAPPY 1 the node reaches 14 Vpp in the ENV5 burst and about 6 Vpp after it (Rust, BR 50). The real unit's 1.7 Vpp sits roughly the same ratio from BR 50 at SNAPPY 0.5 (~1.3) as from BR 150 at SNAPPY 0.5 (~2.4). BR 150 reaches 1.7 Vpp at SNAPPY ≈ 0.35. Without the unit's knob and accent settings the point does not settle the gain. BR 50 is kept for its Vce(sat) derivation.
 
-## Snappy 2–8 kHz decay: no circuit cause found
+## Snappy 2–8 kHz decay: no misread value; ENV5's length is the open candidate
 A fit to a recording of a real TR-909 (TONE at its 1.0 end stop) shows the 2–8 kHz band 8–12 dB down at 35–50 ms; the model gives 0 to −2 dB. Measure: band power (5 ms Hann frames) at 35–50 ms relative to 5–15 ms, TUNE 0.71, SNAPPY 0.5, LEVEL 0.5, code 10.
 
 | | 15–25 ms | 25–35 ms | 35–50 ms | 50–80 ms | 80–120 ms |
 |---|---|---|---|---|---|
 | ngspice, TONE 1, both paths (3 seeds) | −0.6…+1.1 | −0.7…+1.6 | −2.1…+0.9 | −3.5…−1.6 | −6.7…−5.1 dB |
 | ngspice, TONE 1, Q47 path only (Q48 opened) | −5.0 | −8.3 | −13.0 | −15.8 | −19.7 dB |
+| ngspice, TONE 1, C73 ×100 (test, not adopted; 3 seeds) | −2.3…−3.7 | −4.0…−5.7 | −6.3…−7.4 | −8.9…−10.3 | −12.4…−14.2 dB |
 | Rust, TONE 1 (8 seeds) | −0.2 | −0.8 | −1.3 | −2.4 | −6.2 dB |
 | Rust, TONE 0 (8 seeds) | −0.3 | −1.8 | −4.7 | −12.8 | −54.9 dB |
 
-The band rides ENV4 through Q48: IC40a's low-pass peaks there (8.5 kHz, Q ≈ 1.9). ENV5 (C73 470p × R280 220k) is over within a millisecond, so the Q47-only row is the body's 2–8 kHz content. The scan confirms every value on that path: C81 to IC40a's output, C84 220p to ground, C75/C76 "0.0022µ ×2", C73 470P, D64 fed from the Q41 line, Q43's collector on Q47's base. Lemus's AudioRealism unit has snappy t-20 of 86/182/225 ms at TONE 0/0.5/1 with this network, and its fit lengthens VR7 (+20 %) rather than shortening it. Nothing in the circuit makes 2–8 kHz decay faster than ENV4 allows. Even TONE 0 gives only −4.7 dB at 35–50 ms, so the recording's figure more likely reflects its mix or the fit's TONE than the circuit. Nothing changed.
+The band rides ENV4 through Q48: IC40a's low-pass peaks there (8.5 kHz, Q ≈ 1.9). ENV5 (C73 470p × R280 220k) is over within a millisecond, so the Q47-only row is the body's 2–8 kHz content. The scan confirms every value on that path: C81 to IC40a's output, C84 220p to ground, C75/C76 "0.0022µ ×2", C73 470P, D64 fed from the Q41 line, Q43's collector on Q47's base. Q42's network also reads as modelled on the scan and in Lemus (R256 1M, C68 0.0068µ, D61, D60); it shapes ENV4's charge over the first ~10 ms, not its decay.
+
+ENV4 cannot produce the recording's shape: the fit already sits at the longest TONE, and even TONE 0 gives only −4.7 dB at 35–50 ms. Lemus's AudioRealism unit also has a long ENV4 (snappy t-20 86/182/225 ms at TONE 0/0.5/1, with VR7 fitted +20 % longer). The recording instead looks like a unit whose 2–8 kHz rides a fast path on top of ENV4. The open candidate is ENV5 lasting milliseconds rather than ~0.2 ms: a C73 ×100 test (ENV5 ≈ 10 ms) moves the band to −6 to −7 dB at 35–50 ms, toward the recording's −8 to −12. ENV5's length hinges on how Q41 turns off (the guessed 2SA1115 Cjc and reverse beta, above), which is device behaviour, not a printed value. Nothing changed.
 
 ## Lemus cross-check (Lemus ro-drums-909-v0.2.14 sd.cir)
 
