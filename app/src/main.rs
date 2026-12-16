@@ -10,9 +10,7 @@ use tr909::machine::Shared;
 
 fn main() {
     let shared = Arc::new(Shared::default());
-    for step in [0, 4, 8, 12] {
-        shared.toggle_step(0, step);
-    }
+    load_deep_house_groove(&shared);
     let _stream = audio::start(shared.clone());
     application().run(move |cx: &mut App| {
         cx.text_system()
@@ -41,4 +39,38 @@ fn main() {
         cx.spawn(async move |_| window.await.map(|_| ())).detach_and_log_err(cx);
         cx.activate(true);
     });
+}
+
+/// A 90s New Jersey deep house groove at 122 BPM: four-on-the-floor kick, clap on 2 and 4,
+/// off-beat open hats over sixteenth closed hats, syncopated rim shots and a low tom answer.
+fn load_deep_house_groove(shared: &Shared) {
+    const ROWS: [(usize, &str); 8] = [
+        (0, "x...x...x...x..."),
+        (6, "....x.......x..."),
+        (7, "xx.xxx.xxx.xxx.x"),
+        (8, "..x...x...x...x."),
+        (5, "...x..x....x...."),
+        (2, ".......x......x."),
+        (3, "...............x"),
+        (10, "x.x.x.x.x.x.x.x."),
+    ];
+    for (track, row) in ROWS {
+        for (step, cell) in row.chars().enumerate() {
+            if cell == 'x' {
+                shared.toggle_step(track, step);
+            }
+        }
+    }
+    for step in [4, 12] {
+        shared.toggle_accent(step);
+    }
+    shared.set_tempo(122.0);
+    shared.set_total_accent(0.6);
+    // BD tuned down with a long decay and softer attack, LT tuned down, ride pulled back.
+    shared.set_knob(0, 0, 0.35);
+    shared.set_knob(0, 2, 0.6);
+    shared.set_knob(0, 3, 0.9);
+    shared.set_knob(2, 0, 0.3);
+    shared.set_knob(9, 0, 0.35);
+    shared.set_running(true);
 }
