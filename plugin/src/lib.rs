@@ -3,14 +3,13 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use nih_plug::prelude::*;
 use nih_plug_egui::{EguiState, create_egui_editor, egui, widgets};
+use tr909::voice::accent_dac_volts;
 use tr909::{BassDrum, Knobs, NoiseGenerator};
 
 /// The circuit's output swing in volts that maps to digital full scale.
 const VOLTS_AT_FULL_SCALE: f32 = 5.0;
-/// Accent volts at velocity 0 and 1. The real accent network is not traced yet (docs/bd-reading.md);
-/// 10 V is the level the model was validated at.
-const ACCENT_MIN_VOLTS: f64 = 5.0;
-const ACCENT_MAX_VOLTS: f64 = 10.0;
+/// Accent DAC codes at velocity 0 and 1: the machine's normal step and its full accent.
+const ACCENT_CODES: (u8, u8) = (10, 47);
 
 pub struct Tr909Bd {
     params: Arc<BdParams>,
@@ -129,7 +128,7 @@ impl Plugin for Tr909Bd {
         buffer_config: &BufferConfig,
         _context: &mut impl InitContext<Self>,
     ) -> bool {
-        self.drum = Some(BassDrum::new(buffer_config.sample_rate as f64, self.params.knobs(ACCENT_MAX_VOLTS)));
+        self.drum = Some(BassDrum::new(buffer_config.sample_rate as f64, self.params.knobs(accent_dac_volts(ACCENT_CODES.1))));
         self.noise = Some(NoiseGenerator::new(buffer_config.sample_rate as f64));
         true
     }
@@ -146,7 +145,7 @@ impl Plugin for Tr909Bd {
         let mut accent = drum.knobs().accent;
         drum.set_knobs(self.params.knobs(accent));
         if self.hit_from_editor.swap(false, Ordering::Relaxed) {
-            accent = ACCENT_MAX_VOLTS;
+            accent = accent_dac_volts(ACCENT_CODES.1);
             drum.set_knobs(self.params.knobs(accent));
             drum.trigger();
         }
@@ -158,7 +157,8 @@ impl Plugin for Tr909Bd {
                     break;
                 }
                 if let NoteEvent::NoteOn { velocity, .. } = event {
-                    accent = ACCENT_MIN_VOLTS + (ACCENT_MAX_VOLTS - ACCENT_MIN_VOLTS) * velocity as f64;
+                    let (low, high) = ACCENT_CODES;
+                    accent = accent_dac_volts(low + ((high - low) as f32 * velocity).round() as u8);
                     drum.set_knobs(self.params.knobs(accent));
                     drum.trigger();
                 }
