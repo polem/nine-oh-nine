@@ -12,3 +12,8 @@ tr909 = { path = ".." }
 gpui = "0.3"
 gpui_platform = { version = "0.3", features = ["runtime_shaders", "font-kit"] }
 cpal = "0.15.3"
+image = { version = "0.25", default-features = false, features = ["png"], optional = true }
+
+[features]
+# Renders the panel to $TR909_SCREENSHOT once and quits (development check of the GPUI output).
+screenshot = ["dep:image", "gpui/test-support", "gpui_platform/test-support"]

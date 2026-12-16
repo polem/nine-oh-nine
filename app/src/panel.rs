@@ -242,7 +242,7 @@ impl Panel {
                 )
                 .child(div().flex().flex_wrap().pt(px(6.)).pb(px(4.)).children(cells.iter().enumerate().map(|(i, cell)| {
                     div()
-                        .w(px(SECTION_WIDTH / 2.0))
+                        .w(px((SECTION_WIDTH - 2.0) / 2.0))
                         .h(px(68.))
                         .flex()
                         .flex_col()
@@ -578,7 +578,13 @@ impl Panel {
 }
 
 fn label_text(text: &str, size: f32) -> Div {
-    div().font_family(LABEL_FONT).text_size(px(size)).line_height(px(size * 1.15)).text_color(rgb(INK)).child(text.to_string())
+    div()
+        .font_family(LABEL_FONT)
+        .text_size(px(size))
+        .line_height(px(size * 1.15))
+        .whitespace_nowrap()
+        .text_color(rgb(INK))
+        .child(text.to_string())
 }
 
 fn titled_column(title: &'static str, width: f32, content: impl IntoElement) -> impl IntoElement {

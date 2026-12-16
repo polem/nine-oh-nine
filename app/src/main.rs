@@ -22,11 +22,23 @@ fn main() {
             ])
             .expect("load panel fonts");
         let bounds = Bounds::centered(None, size(px(1440.), px(850.)), cx);
-        cx.open_window(
+        let window = cx.open_window(
             WindowOptions { window_bounds: Some(WindowBounds::Windowed(bounds)), ..Default::default() },
             |_, cx| cx.new(|cx| panel::Panel::new(shared, cx)),
-        )
-        .detach_and_log_err(cx);
+        );
+        #[cfg(feature = "screenshot")]
+        if let Some(path) = std::env::var_os("TR909_SCREENSHOT") {
+            cx.spawn(async move |cx| {
+                let window = window.await.expect("open window");
+                cx.background_executor().timer(std::time::Duration::from_millis(1500)).await;
+                let image = window.update(cx, |_, window, _| window.render_to_image()).expect("window").expect("render");
+                image.save(&path).expect("save screenshot");
+                cx.update(|cx| cx.quit());
+            })
+            .detach();
+            return;
+        }
+        cx.spawn(async move |_| window.await.map(|_| ())).detach_and_log_err(cx);
         cx.activate(true);
     });
 }
