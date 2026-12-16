@@ -58,8 +58,9 @@ const R262: f64 = 100e3;
 const R275: f64 = 10e3;
 const R261: f64 = 47e3;
 const R263: f64 = 10e3;
-/// Printed 0.01µ; +3 % (a tolerance offset) puts the VCOs inside their 3:2 lock band, as real units measure.
-const C69: f64 = 0.0103e-6;
+/// +3 % on the printed value, a tolerance offset: it puts the VCOs inside their 3:2 lock band; real
+/// units measure at or above 3:2 (snare-reading.md).
+const C69: f64 = 0.01e-6 * 1.03;
 const C71: f64 = 0.0068e-6;
 const R258: f64 = 1e6;
 const R267: f64 = 1e6;
@@ -684,7 +685,7 @@ mod tests {
         assert_close(frequency(&hit, 1, 100.0, 300.0), 270.6, 0.03);
     }
 
-    /// ngspice: VCO-2 / VCO-1 = 1.499, the 3:2 lock real units show (C69 +3 % sits inside its band).
+    /// ngspice: VCO-2 / VCO-1 = 1.499, inside the 3:2 lock band (C69 +3 %); real units measure 1.499-1.57.
     /// 0.5%: a model that falls out of the lock drifts to 1.46 or 1.53.
     #[test]
     fn vco_ratio_matches_the_reference() {

@@ -27,6 +27,8 @@ The primary evidence is the 400 dpi scan: the line has no part to −15 V or to 
 With the floating line, each low comparator pulls the line below ground through D62/D63, and that shifts the other VCO's lower threshold. The VCOs are therefore coupled and lock at 3:2 across a band of C69 values. A pull-down narrows that band: at C69 +6 % the ratio drifts to 1.552.
 
 ## C69 +3 %: a tolerance offset, adopted
+
+What the evidence supports is "at or above 3:2", not "locked at 3:2": Lemus's unit measures 1.499–1.525 and the recording 1.52–1.57, while the model holds 1.498–1.501 at every TUNE. Rust at +4.5–6 % (1.51–1.55) would fit those figures as well; that spread is left open.
 Re-reading the 400 dpi scan around Q40, D62/D63, both comparators, Q44/Q45 and the IC36 gates finds no misread value or missing part: the line is the VCOs' only coupling, and C69/C71 are the only parts that differ between them. The printed values give a free ratio of 0.01/0.0068 = 1.471. That is 3:2 rounded to E6 values (3:2 needs C69 = 1.5 × 0.0068µ = 0.0102µ, +2 %). The model as printed sits just below the lock band, at 1.447 with single periods alternating (VCO-1 175/194 Hz).
 
 Every independent measurement sits at or above 3:2:
@@ -35,12 +37,12 @@ Every independent measurement sits at or above 3:2:
 
 Symmetric changes do not reach the lock (ngspice, TUNE 0.71, rest ratio): ±14 V comparators 1.453, Q44/Q45 reverse beta 1 or 20 1.462/1.435, R258 = R267 = 10M 1.462. Only an asymmetry does: C69, C71, or R258 alone. R258 alone at 10M locks at 1.504, but R258 = R267 by symmetry stays the best reading of an unprinted value.
 
-C69 +3 % sits inside the lock band of both models (ngspice locks from +2 % to beyond +6 %, Rust from +2 % to about +4 %; at +9 % ngspice jumps to 1.60). Rest ratio with C69 +3 %, ngspice / Rust:
+C69 +3 % sits inside the lock band of both models (ngspice locks from +2 % to beyond +6 %, Rust from +1.5 % to +4.0 % at 44.1/48/96 kHz, TUNE 0–1 and codes 10/21/47; above that Rust drifts to 1.51–1.55 while ngspice stays locked, so the real lock width is unknown; at +9 % ngspice jumps to 1.60). Rest ratio with C69 +3 %, ngspice / Rust:
 
 | TUNE | 0 | 0.5 | 0.71 | 1 | 0.71, code 47 |
 |---|---|---|---|---|---|
 | ngspice | 1.498 | 1.499 | 1.500 | 1.501 | 1.500 |
-| Rust | 1.500 | 1.499 | 1.500 | 1.501 | — |
+| Rust | 1.500 | 1.499 | 1.500 | 1.501 | 1.500 |
 
 The lock pulls VCO-1 down (TUNE 0.71: 211.0 → 205.2 Hz, ngspice) and raises the bend ratio (1.466 → 1.509 over 2–20 ms). TUNE absorbs the absolute pitch, so the recording's higher partial 1 is no evidence either way. The same holds for p.9 (low confidence): it hints at a higher rest pitch and a faster decay, not at the ratio, and the offset moves VCO-1 about 3 % the other way.
 
@@ -98,7 +100,7 @@ ENV4 cannot produce the recording's shape: the fit already sits at the longest T
 | R258 | not printed; 1M by symmetry with R267 | 1M | agree, still inferred |
 | R278 | 2.2k (the old scan read 22k) | 2.2k | agree |
 | Q50/Q51/Q47/Q48 orientation | collector on the 47 Ω node, emitter to the virtual ground | same | agree (the old reading had them reversed) |
-| R248 / C69 / VR7 | 470k / 0.01µ +3 % / 500k | printed values, plus per-unit fits (C69 +3.5 %, VR7 600k) | C69 offset adopted (see above); VR7 fit not adopted |
+| R248 / C69 / VR7 | 470k / 0.01µ +3 % / 500k | printed values, plus per-unit fits (C69 +3.5 %, VR7 600k) | C69 offset adopted, close to Lemus's +3.5 % fit but chosen as the centre of the model's lock band (see above); VR7 fit not adopted |
 | D57 RD18JB2 | modelled | left out (rails stay under 11 V) | equivalent |
 | 2SD1469 BR | 50 (adopted; Lemus's Vce(sat) figure, arithmetic checked) | 50 (from Vce(sat)) | agree; the old 150 is dropped |
 | 2SC2603 for Q50/Q51 | BR 6 | BR 6.5 "(S)" selected, fitted | fitted value not adopted |
