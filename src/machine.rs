@@ -10,7 +10,7 @@ use crate::rim_shot::RimShot;
 use crate::snare::Snare;
 use crate::tom::{Tom, TomKind};
 use crate::noise::NoiseGenerator;
-use crate::rom_voice::{Cymbal, HiHat, Roms};
+use crate::rom_voice::{CRASH_STAND_IN, Cymbal, HiHat, RIDE_STAND_IN, Roms};
 use crate::voice::Voice;
 
 pub const STEPS: usize = 16;
@@ -179,8 +179,8 @@ pub fn voices(sample_rate: f64, roms: Roms) -> Vec<Box<dyn Voice>> {
         Box::new(RimShot::new(sample_rate)),
         Box::new(HandClap::new(sample_rate)),
         Box::new(HiHat::new(sample_rate, roms.hihat)),
-        Box::new(Cymbal::new(sample_rate, roms.crash)),
-        Box::new(Cymbal::new(sample_rate, roms.ride)),
+        Box::new(Cymbal::new(sample_rate, roms.crash, CRASH_STAND_IN)),
+        Box::new(Cymbal::new(sample_rate, roms.ride, RIDE_STAND_IN)),
     ]
 }
 

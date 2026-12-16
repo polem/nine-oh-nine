@@ -1,6 +1,7 @@
 //! Hi-hat, crash and ride: 6-bit PCM from the HN61256P mask ROMs (p.5), clocked at about 30 kHz,
 //! through the RA9 resistor DAC and an anti-log VCA. No ROM data ships with this crate: the voices play
-//! user-supplied dumps and stay silent without them. Guessed values are listed in docs/rom-voices.md.
+//! user-supplied dumps, and without them a stand-in metallic synth that is not the 909 sound.
+//! Guessed values are listed in docs/rom-voices.md.
 
 use std::path::Path;
 
@@ -38,13 +39,21 @@ impl Roms {
 
 struct Playback {
     data: Option<Vec<u8>>,
+    stand_in: StandIn,
+    nominal_step: f64,
     position: f64,
     end: usize,
 }
 
 impl Playback {
-    fn new(data: Option<Vec<u8>>) -> Self {
-        Self { data, position: 0.0, end: 0 }
+    fn new(sample_rate: f64, data: Option<Vec<u8>>, stand_in: StandInSound) -> Self {
+        Self {
+            data,
+            stand_in: StandIn::new(sample_rate, stand_in),
+            nominal_step: ROM_CLOCK_HZ / sample_rate,
+            position: 0.0,
+            end: 0,
+        }
     }
 
     fn start(&mut self, (start, end): (usize, usize)) {
@@ -52,12 +61,63 @@ impl Playback {
         self.end = end;
     }
 
-    /// DAC volts around zero (the output is AC coupled), or 0 when stopped or without data.
-    fn next(&mut self, step: f64) -> f64 {
+    /// DAC volts around zero (the output is AC coupled), or 0 once the sound has played to its end.
+    fn next(&mut self, step: f64, noise: f64) -> f64 {
         let address = self.position as usize;
-        let Some(data) = self.data.as_ref().filter(|_| address < self.end) else { return 0.0 };
+        if address >= self.end {
+            return 0.0;
+        }
         self.position += step;
-        ((data[address] & DATA_MASK) as f64 / DATA_MASK as f64 - 0.5) * FULL_SWING_VOLTS
+        let unit = match &self.data {
+            Some(data) => (data[address] & DATA_MASK) as f64 / DATA_MASK as f64 - 0.5,
+            None => self.stand_in.next(step / self.nominal_step, noise),
+        };
+        unit * FULL_SWING_VOLTS
+    }
+}
+
+#[derive(Clone, Copy)]
+pub struct StandInSound {
+    highpass_hz: f64,
+    noise_mix: f64,
+}
+
+const HIHAT_STAND_IN: StandInSound = StandInSound { highpass_hz: 7000.0, noise_mix: 0.3 };
+pub const CRASH_STAND_IN: StandInSound = StandInSound { highpass_hz: 4000.0, noise_mix: 0.4 };
+pub const RIDE_STAND_IN: StandInSound = StandInSound { highpass_hz: 6500.0, noise_mix: 0.15 };
+/// Six detuned square waves, the classic analog metallic source (not the 909's ROM sound).
+const SQUARE_HZ: [f64; 6] = [205.3, 304.4, 369.6, 522.7, 540.0, 800.0];
+
+/// Squares plus the NOISE net through two one-pole high-passes; output roughly within ±0.5.
+struct StandIn {
+    h: f64,
+    sound: StandInSound,
+    phases: [f64; 6],
+    highpass: [(f64, f64); 2],
+}
+
+impl StandIn {
+    fn new(sample_rate: f64, sound: StandInSound) -> Self {
+        Self { h: 1.0 / sample_rate, sound, phases: [0.0; 6], highpass: [(0.0, 0.0); 2] }
+    }
+
+    fn next(&mut self, ratio: f64, noise: f64) -> f64 {
+        let mut squares = 0.0;
+        for (phase, hz) in self.phases.iter_mut().zip(SQUARE_HZ) {
+            *phase = (*phase + hz * ratio * self.h).fract();
+            squares += if *phase < 0.5 { 1.0 } else { -1.0 };
+        }
+        let centred_noise = (noise - crate::noise::HIGH_VOLTS / 2.0) / 2.5;
+        let mut x = (1.0 - self.sound.noise_mix) * squares / 6.0 + self.sound.noise_mix * centred_noise;
+        let rc = 1.0 / (std::f64::consts::TAU * self.sound.highpass_hz * ratio);
+        let a = rc / (rc + self.h);
+        for (last_in, last_out) in &mut self.highpass {
+            let y = a * (*last_out + x - *last_in);
+            *last_in = x;
+            *last_out = y;
+            x = y;
+        }
+        0.5 * x
     }
 }
 
@@ -80,7 +140,7 @@ pub struct HiHat {
 impl HiHat {
     pub fn new(sample_rate: f64, rom: Option<Vec<u8>>) -> Self {
         Self {
-            rom: Playback::new(rom),
+            rom: Playback::new(sample_rate, rom, HIHAT_STAND_IN),
             step: ROM_CLOCK_HZ / sample_rate,
             h: 1.0 / sample_rate,
             envelope: 0.0,
@@ -112,14 +172,14 @@ impl Voice for HiHat {
         }
     }
 
-    fn process(&mut self, _noise: f64) -> f64 {
+    fn process(&mut self, noise: f64) -> f64 {
         let decay_resistance = if self.open {
             100e3 + 1e6 * audio_taper(self.open_decay)
         } else {
             10e3 + 100e3 * audio_taper(self.closed_decay)
         };
         self.envelope *= (-self.h / (decay_resistance * C135)).exp();
-        self.rom.next(self.step) * self.envelope * self.gain * 2.0 * self.level
+        self.rom.next(self.step, noise) * self.envelope * self.gain * 2.0 * self.level
     }
 }
 
@@ -139,8 +199,14 @@ const CYMBAL_DECAY_NEPERS: f64 = 3.0;
 const TUNE_RANGE: (f64, f64) = (0.75, 1.25);
 
 impl Cymbal {
-    pub fn new(sample_rate: f64, rom: Option<Vec<u8>>) -> Self {
-        Self { rom: Playback::new(rom), base_step: ROM_CLOCK_HZ / sample_rate, gain: 0.0, level: 0.5, tune: 0.5 }
+    pub fn new(sample_rate: f64, rom: Option<Vec<u8>>, stand_in: StandInSound) -> Self {
+        Self {
+            rom: Playback::new(sample_rate, rom, stand_in),
+            base_step: ROM_CLOCK_HZ / sample_rate,
+            gain: 0.0,
+            level: 0.5,
+            tune: 0.5,
+        }
     }
 }
 
@@ -159,10 +225,10 @@ impl Voice for Cymbal {
         }
     }
 
-    fn process(&mut self, _noise: f64) -> f64 {
+    fn process(&mut self, noise: f64) -> f64 {
         let ratio = TUNE_RANGE.0 + (TUNE_RANGE.1 - TUNE_RANGE.0) * self.tune;
         let envelope = (-CYMBAL_DECAY_NEPERS * self.rom.position / ROM_SIZE as f64).exp();
-        self.rom.next(self.base_step * ratio) * envelope * self.gain * 2.0 * self.level
+        self.rom.next(self.base_step * ratio, noise) * envelope * self.gain * 2.0 * self.level
     }
 }
 
@@ -177,19 +243,21 @@ mod tests {
         let mut hat = HiHat::new(30e3, Some(rom));
 
         hat.trigger(0, 10.0);
-        let first = hat.process(0.0);
-        let after_end: f64 = (0..0x2000 + 10).map(|_| hat.process(0.0)).last().unwrap();
+        let first = hat.process(7.5);
+        let after_end: f64 = (0..0x2000 + 10).map(|_| hat.process(7.5)).last().unwrap();
 
         assert!(first > 0.0, "closed hat starts at 0x6000 (full-scale data)");
         assert_eq!(after_end, 0.0);
     }
 
     #[test]
-    fn a_missing_rom_is_silent() {
-        let mut ride = Cymbal::new(48e3, None);
+    fn without_a_rom_the_stand_in_plays_for_the_rom_length_then_stops() {
+        let mut ride = Cymbal::new(30e3, None, RIDE_STAND_IN);
 
         ride.trigger(0, 10.0);
+        let sound: Vec<f64> = (0..ROM_SIZE + 10).map(|_| ride.process(7.5)).collect();
 
-        assert_eq!(ride.process(0.0), 0.0);
+        assert!(sound[..1000].iter().any(|s| s.abs() > 0.01));
+        assert_eq!(sound[ROM_SIZE + 5], 0.0);
     }
 }

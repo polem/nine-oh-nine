@@ -17,4 +17,6 @@ Source: p.5 (HI-HAT, CRASH & RIDE text and block diagram), p.2 parts list.
 - Accent: gain = accent volts / 10 V (accent network not traced).
 
 ## ROM dumps
-Not included and never downloaded. Put your own 32 KiB dumps at `~/.tr909/roms/{hihat,crash,ride}.bin` (or set `TR909_ROMS`). Without them these voices are silent.
+Not included and never downloaded. Put your own 32 KiB dumps at `~/.tr909/roms/{hihat,crash,ride}.bin` (or set `TR909_ROMS`).
+
+Without them each voice plays a **stand-in that is not the 909 sound**: six detuned square waves (205–800 Hz) mixed with the NOISE net, through two one-pole high-passes (hi-hat 7 kHz, crash 4 kHz, ride 6.5 kHz). It goes through the same envelopes, knobs and ROM-length timing, so patterns and decay knobs behave as with real dumps.
