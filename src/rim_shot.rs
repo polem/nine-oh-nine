@@ -1,8 +1,8 @@
 //! TR-909 rim shot, modelled block by block from the voicing-board schematic.
 //! The reference is `spice/rim_shot.cir`; reads and stubs are listed in `docs/rim-shot-reading.md`.
 
-use crate::linear::{Matrix, Trapezoid, Vector};
-use crate::voice::Voice;
+use crate::linear::Trapezoid;
+use crate::voice::{Voice, accent_dac_volts};
 
 const OPAMP_SAT: f64 = 13.5;
 const VT: f64 = 0.025_85;
@@ -16,6 +16,8 @@ const VBE: f64 = 0.65;
 const VCE_SAT: f64 = 0.05;
 
 const TRIG_VOLTS: f64 = 5.0;
+/// IC48b: the shared accent DAC times 1 + R406/R397.
+const ACCENT_GAIN: f64 = 1.0 + 10e3 / 4.7e3;
 const TRIG_SECONDS: f64 = 2e-3;
 /// The C111 and C119 time constants (~0.1 ms) are shorter than a 48 kHz sample.
 const FRONT_END_SUBSTEPS: usize = 8;
@@ -29,7 +31,7 @@ const R395: f64 = 22e3;
 const R401: f64 = 2.7e3;
 const R402: f64 = 1e6;
 const C119: f64 = 0.047e-6;
-// Mix, VCA Q65 and output stages
+// Mix, VCA Q65 and output stage IC50a
 const R408: f64 = 12e3;
 const R415: f64 = 12e3;
 const R417: f64 = 3.3e3;
@@ -37,18 +39,24 @@ const R423: f64 = 12e3;
 const R418: f64 = 680.0;
 const R403: f64 = 1e6;
 const C120: f64 = 220e-12;
-const C121: f64 = 0.01e-6;
-const C122: f64 = 0.01e-6;
-const R422: f64 = 22e3;
-const R420: f64 = 220e3;
-const R421: f64 = 4.7e3;
-const R419: f64 = 4.7e3;
 
 /// Bridged-T resonators F1 (IC48a), F2 (IC49a), F3 (IC49b): series capacitors, 2.2k shunt, bridge resistor.
 const RESONATORS: [Resonator; 3] = [
-    Resonator { c: 0.01e-6, shunt: 2.2e3, bridge: 470e3 },
-    Resonator { c: 0.027e-6, shunt: 2.2e3, bridge: 330e3 },
-    Resonator { c: 0.0047e-6, shunt: 2.2e3, bridge: 470e3 },
+    Resonator {
+        c: 0.01e-6,
+        shunt: 2.2e3,
+        bridge: 470e3,
+    },
+    Resonator {
+        c: 0.027e-6,
+        shunt: 2.2e3,
+        bridge: 330e3,
+    },
+    Resonator {
+        c: 0.0047e-6,
+        shunt: 2.2e3,
+        bridge: 470e3,
+    },
 ];
 
 pub struct RimShot {
@@ -61,9 +69,8 @@ pub struct RimShot {
     env: f64,
     resonators: [Bank; 3],
     sum: f64,
-    emitter: f64,
     q65: Vca,
-    output: Trapezoid<3, 1>,
+    output: Trapezoid<1, 1>,
 }
 
 impl RimShot {
@@ -74,14 +81,13 @@ impl RimShot {
         Self {
             h,
             level,
-            accent: 10.0,
+            accent: ACCENT_GAIN * accent_dac_volts(10),
             trig_left: 0,
             trig: 0.0,
             c111: 0.0,
             env: 0.0,
             resonators: RESONATORS.map(|r| Bank::new(&r, h)),
             sum: 0.0,
-            emitter: 0.0,
             q65: Vca::default(),
             output: Trapezoid::new(&a, &b, h),
         }
@@ -96,7 +102,11 @@ impl RimShot {
             let d89 = diode_series_current(x, R396 + R395);
             let q64_base_need = (self.accent - self.env) / (R401 * PNP_BF) + VBE / R402;
             let q63_on = x * R398 / (R399 + R398) > VT * (q64_base_need / BJT_IS).ln();
-            let q63_branch = if q63_on { (x - VBE) / R399 } else { x / (R399 + R398) };
+            let q63_branch = if q63_on {
+                (x - VBE) / R399
+            } else {
+                x / (R399 + R398)
+            };
             self.c111 += h * (d89 + q63_branch) / C111;
             if q63_on {
                 self.env += h * (self.accent - VCE_SAT - self.env) / (R401 * C119);
@@ -109,7 +119,7 @@ impl RimShot {
 
 impl Voice for RimShot {
     fn trigger(&mut self, _variant: usize, accent_volts: f64) {
-        self.accent = accent_volts;
+        self.accent = (ACCENT_GAIN * accent_volts).min(OPAMP_SAT);
         self.trig_left = (TRIG_SECONDS / self.h).round() as u32;
     }
 
@@ -129,15 +139,22 @@ impl Voice for RimShot {
         let excitation = self.front_end();
         let [f1, f2, f3] = [0, 1, 2].map(|i| self.resonators[i].step(excitation));
 
-        let sources = f1 / R408 + f2 / R415 + f3 / R417 + self.emitter / R423;
-        self.sum =
-            solve_clipper(sources, 1.0 / R408 + 1.0 / R415 + 1.0 / R417 + 1.0 / R423, self.sum);
-        self.q65.solve(self.env, R403, self.sum * R418 / (R423 + R418), parallel(R423, R418));
-        self.emitter = self.q65.emitter;
+        let sources = f1 / R408 + f2 / R415 + f3 / R417 + self.q65.collector / R423;
+        self.sum = solve_clipper(
+            sources,
+            1.0 / R408 + 1.0 / R415 + 1.0 / R417 + 1.0 / R423,
+            self.sum,
+        );
+        self.q65.solve(
+            self.env,
+            R403,
+            self.sum * R418 / (R423 + R418),
+            parallel(R423, R418),
+        );
         self.env -= self.h * self.q65.base_current / C119;
 
-        self.output.step([self.q65.collector_current]);
-        output_voltage(&self.output.state).clamp(-OPAMP_SAT, OPAMP_SAT)
+        self.output.step([-self.q65.emitter_current]);
+        self.output.state[0].clamp(-OPAMP_SAT, OPAMP_SAT)
     }
 }
 
@@ -201,7 +218,7 @@ fn solve_clipper(sources: f64, conductance: f64, guess: f64) -> f64 {
 }
 
 /// Current through a 1SS133 in series with `resistance`, driven by `volts`.
-fn diode_series_current(volts: f64, resistance: f64) -> f64 {
+pub(crate) fn diode_series_current(volts: f64, resistance: f64) -> f64 {
     if volts <= 0.0 {
         return 0.0;
     }
@@ -218,75 +235,61 @@ fn diode_series_current(volts: f64, resistance: f64) -> f64 {
     (volts - vd) / resistance
 }
 
-// Output states: IC50a output (VR19 || C120 feedback), C121, C122. Input: Q65 collector current.
-fn output_derivative(x: &Vector<3>, u: &Vector<1>, level: f64) -> Vector<3> {
+/// IC50a: VR19 || C120 as feedback, fed the current leaving its virtual ground.
+fn output_matrices(level: f64) -> ([[f64; 1]; 1], [[f64; 1]; 1]) {
     let feedback = 100e3 * level + 100.0;
-    let h2 = x[0] - x[1] - x[2];
-    [(u[0] - x[0] / feedback) / C120, (h2 / R420 + x[2] / R422) / C121, h2 / (R420 * C122)]
+    ([[-1.0 / (feedback * C120)]], [[1.0 / C120]])
 }
 
-/// IC50b: gain 1 + R421/R419 on the high-passed node, with R422 returning to the inverting input.
-fn output_voltage(x: &Vector<3>) -> f64 {
-    let h2 = x[0] - x[1] - x[2];
-    h2 * (1.0 + R421 / R419) - R421 * x[2] / R422
-}
-
-fn output_matrices(level: f64) -> (Matrix<3, 3>, Matrix<3, 1>) {
-    let mut a = [[0.0; 3]; 3];
-    for j in 0..3 {
-        let mut unit = [0.0; 3];
-        unit[j] = 1.0;
-        let column = output_derivative(&unit, &[0.0], level);
-        for i in 0..3 {
-            a[i][j] = column[i];
-        }
-    }
-    let column = output_derivative(&[0.0; 3], &[1.0], level);
-    (a, [[column[0]], [column[1]], [column[2]]])
-}
-
-/// Saturated transistor (Q65 here, Q37 in the clap) used as a voltage-controlled resistor: base fed
-/// from an envelope through a resistor, emitter on a Thevenin source, collector into an op-amp
+/// Saturated (S) transistor used as a voltage-controlled resistor (Q65 here, Q37 in the clap): base
+/// fed from an envelope through a resistor, collector on a Thevenin source, emitter on an op-amp's
 /// virtual ground.
 #[derive(Default)]
 pub(crate) struct Vca {
     base: f64,
-    pub emitter: f64,
+    pub collector: f64,
     pub base_current: f64,
-    pub collector_current: f64,
+    /// Into the virtual ground.
+    pub emitter_current: f64,
 }
 
 impl Vca {
     pub fn solve(&mut self, envelope: f64, base_resistor: f64, source: f64, source_resistor: f64) {
-        let (mut vb, mut ve) = (self.base.min(1.0), self.emitter);
+        let (mut vb, mut vc) = (self.base.min(1.0), self.collector);
+        let currents = |vb: f64, vc: f64| {
+            let forward = BJT_IS * ((vb / VT).exp() - 1.0);
+            let reverse = BJT_IS * (((vb - vc) / VT).exp() - 1.0);
+            (forward, reverse)
+        };
         for _ in 0..40 {
-            let forward = BJT_IS * (((vb - ve) / VT).exp() - 1.0);
-            let reverse = BJT_IS * ((vb / VT).exp() - 1.0);
+            let (forward, reverse) = currents(vb, vc);
             let (gf, gr) = ((forward + BJT_IS) / VT, (reverse + BJT_IS) / VT);
             let ib = forward / BJT_BF + reverse / BJT_BR;
-            let ie = forward * (1.0 + 1.0 / BJT_BF) - reverse;
+            let ic = forward - reverse * (1.0 + 1.0 / BJT_BR);
             let f1 = (envelope - vb) / base_resistor - ib;
-            let f2 = (source - ve) / source_resistor + ie;
-            let (j11, j12) = (-1.0 / base_resistor - gf / BJT_BF - gr / BJT_BR, gf / BJT_BF);
+            let f2 = (source - vc) / source_resistor - ic;
+            let (j11, j12) = (
+                -1.0 / base_resistor - gf / BJT_BF - gr / BJT_BR,
+                gr / BJT_BR,
+            );
             let (j21, j22) = (
-                gf * (1.0 + 1.0 / BJT_BF) - gr,
-                -1.0 / source_resistor - gf * (1.0 + 1.0 / BJT_BF),
+                -gf + gr * (1.0 + 1.0 / BJT_BR),
+                -1.0 / source_resistor - gr * (1.0 + 1.0 / BJT_BR),
             );
             let det = j11 * j22 - j12 * j21;
             let db = ((f1 * j22 - f2 * j12) / det).clamp(-0.05, 0.05);
-            let de = ((f2 * j11 - f1 * j21) / det).clamp(-0.05, 0.05);
+            let dc = ((f2 * j11 - f1 * j21) / det).clamp(-0.05, 0.05);
             vb -= db;
-            ve -= de;
-            if db.abs() < 1e-10 && de.abs() < 1e-10 {
+            vc -= dc;
+            if db.abs() < 1e-10 && dc.abs() < 1e-10 {
                 break;
             }
         }
-        let forward = BJT_IS * (((vb - ve) / VT).exp() - 1.0);
-        let reverse = BJT_IS * ((vb / VT).exp() - 1.0);
+        let (forward, reverse) = currents(vb, vc);
         self.base = vb;
-        self.emitter = ve;
+        self.collector = vc;
         self.base_current = forward / BJT_BF + reverse / BJT_BR;
-        self.collector_current = forward - reverse - reverse / BJT_BR;
+        self.emitter_current = forward * (1.0 + 1.0 / BJT_BF) - reverse;
     }
 }
 

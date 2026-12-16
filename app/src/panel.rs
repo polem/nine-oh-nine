@@ -516,8 +516,8 @@ impl Panel {
     }
 }
 
-/// An option-click holds the key down for a two-key press.
 impl Panel {
+    /// An option-click holds the key down for a two-key press.
     fn press(key: Key, cx: &mut Context<Self>) -> impl Fn(&ClickEvent, &mut Window, &mut App) + 'static {
         cx.listener(move |this, event: &ClickEvent, _, cx| {
             this.operator.press(key, event.modifiers().alt);

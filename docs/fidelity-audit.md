@@ -15,7 +15,7 @@ A sound is only as faithful as its weakest link. Status as of 2026-12-16.
 | Low / mid / high tom | pitch within 0.3 %, level within 2 % | tom-noise burst gate (Q33/Q34) not modelled; reset pins and trigger-line roles inferred; **C95/C97 swap on the high tom is a known service-notes error (RE-909 notes) to check** |
 | Rim shot | resonances within 1 %, level 4–7 % low in 2–10 ms | F1/F2 shunts to ground inferred; envelope rest level 0.22 V vs 0 V |
 | Hand clap | filters and reverb tail within 1–3 % | **multi-hit generator (IC29, Q38, Q40, C65) not traced: 3 hits × 10 ms, 3 ms decay, 50 µA are guesses**; output level follows from that guess |
-| Hi-hat, crash, ride | n/a | **no ROM dumps: a stand-in synth plays, not the 909 sound**; C135, cymbal envelope curve, TUNE range guessed |
+| Hi-hat, crash, ride | ROM clocks within 0.05 %, levels and envelopes within 1–4 % | **no ROM dumps: a stand-in synth plays, not the 909 sound**; ROM DAC bit weights inferred from the RM0621 row order; 4011UB clock 76 kHz vs p.5's "about 60 kHz" |
 | Noise (shared) | n/a | taps unreadable: x³¹+x²⁸+1 assumed; clock 455 kHz by formula vs ~300 kHz reported on real units |
 | Accent (all voices) | n/a | DAC (RM0621) and per-voice gates not traced: one fixed level, 6 V + 6 V × TOTAL ACCENT |
 

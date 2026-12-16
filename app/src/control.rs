@@ -1,0 +1,63 @@
+//! Line commands read from the named pipe at $TR909_CONTROL, so a script can play the machine live:
+//! `row BD x...x...x...x...`, `accents ..x...x...x...x.`, `knob <section> <knob> <0..1>`,
+//! `tempo <bpm>`, `total <0..1>`, `volume <0..1>`, `hit <track>`.
+
+use std::fs::File;
+use std::io::{BufRead, BufReader};
+use std::sync::Arc;
+
+use tr909::machine::{STEPS, Shared, TRACKS};
+
+pub fn listen(shared: Arc<Shared>) {
+    let Some(path) = std::env::var_os("TR909_CONTROL") else { return };
+    std::thread::spawn(move || {
+        loop {
+            let pipe = File::open(&path).expect("open control pipe");
+            for line in BufReader::new(pipe).lines().map_while(Result::ok) {
+                if let Err(error) = apply(&shared, &line) {
+                    eprintln!("control: {error}: {line}");
+                }
+            }
+        }
+    });
+}
+
+fn apply(shared: &Shared, line: &str) -> Result<(), String> {
+    let words: Vec<&str> = line.split_whitespace().collect();
+    let number = |index: usize| -> Result<f32, String> {
+        words.get(index).and_then(|w| w.parse().ok()).ok_or_else(|| format!("missing number {index}"))
+    };
+    match words.as_slice() {
+        ["row", track, cells] => {
+            let track = track_index(track)?;
+            for (step, want) in pattern(cells)?.into_iter().enumerate() {
+                if shared.step(track, step) != want {
+                    shared.toggle_step(track, step);
+                }
+            }
+        }
+        ["accents", cells] => {
+            for (step, want) in pattern(cells)?.into_iter().enumerate() {
+                if shared.accent(step) != want {
+                    shared.toggle_accent(step);
+                }
+            }
+        }
+        ["knob", ..] => shared.set_knob(number(1)? as usize, number(2)? as usize, number(3)?),
+        ["tempo", _] => shared.set_tempo(number(1)?),
+        ["total", _] => shared.set_total_accent(number(1)?),
+        ["volume", _] => shared.set_volume(number(1)?),
+        ["hit", track] => shared.hit(track_index(track)?, false),
+        _ => return Err("unknown command".into()),
+    }
+    Ok(())
+}
+
+fn track_index(name: &str) -> Result<usize, String> {
+    TRACKS.iter().position(|t| t.name == name).ok_or_else(|| format!("unknown track {name}"))
+}
+
+fn pattern(cells: &str) -> Result<[bool; STEPS], String> {
+    let cells: Vec<bool> = cells.chars().map(|c| c == 'x').collect();
+    cells.try_into().map_err(|_| format!("need {STEPS} steps"))
+}

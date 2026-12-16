@@ -1,8 +1,8 @@
 * TR-909 rim shot, voicing board (service notes, Jun 15 1984, p.11, grid H-J/5-10)
-* Component refs/values read from the scan, later boards (SN 415300 and up: R417 3.3k).
-* STUB = block not traced, replaced by a behavioural source. See ../docs/rim-shot-reading.md.
+* Component refs/values read from the 400 dpi scan, LATE board (SN 415300 and up: R417 3.3k, p.7).
+* The output is taken at IC50a, not the drawn IC50b (p.9 oscillogram): see ../docs/rim-shot-reading.md.
 
-.param vacc=10      ; IC48b output (accent buffer) during TRIG (STUB amplitude, as BD's vacc)
+.param code=10      ; accent DAC code 0..63, shared with the hand clap (10 normal, 21/47 accented)
 .param ttrig=2m     ; TRIG width, 2 ms per service notes p.5
 .param level=0.5    ; VR19 100k(B) LEVEL position 0..1
 
@@ -28,7 +28,7 @@ Ro o out 50
 .model Q2SA1115 PNP(Is=1e-14 Bf=250 Vaf=80 Cje=10p Cjc=6p Tf=0.5n Tr=60n)
 
 * --- TRIG input: 5 V positive pulse, 2 ms (service notes p.5)
-Vtin tin 0 PULSE(0 5 201m 1u 1u {ttrig} 10)
+Vtin tin 0 PULSE(0 5 200m 1u 1u {ttrig} 10)
 
 * --- front end: C111 differentiates TRIG into Q63 (R399 22k / R398 10k) and, through D89, into the
 *     R396/R395 22k divider whose midpoint excites the three resonators
@@ -40,9 +40,13 @@ D89  x y89 D1SS133
 R396 y89 exc 22k
 R395 exc 0 22k
 
-* --- accent gate: IC48b (gain 1+R406/R397 = 3.1) output is the STUB source; Q63 pulls Q64 base low
-*     through R400/D90, Q64 charges ENV (C119) through R401
-Vacc acc 0 {vacc}
+* --- accent buffer IC48b: DAC (5 V code/63 behind 2.54k) into (+), R397 4.7k to ground, R406 10k
+*     feedback. Q63 pulls Q64's base low through R400/D90, Q64 charges ENV (C119) through R401
+Vdac dac 0 {5*code/63}
+RDAC dac a48 2.54k
+X48b a48 n48b acc vp vn opamp
+R397 n48b 0 4.7k
+R406 n48b acc 10k
 R402 acc b64 1Meg
 Q64  c64 b64 acc Q2SA1115
 R400 b64 a90 47k
@@ -79,28 +83,34 @@ D92  0 sum D1SS133
 R423 sum em 12k
 R418 em 0 680
 
-* --- VCA: Q65 saturated as a voltage-controlled resistor, base from ENV via R403 1M,
-*     collector into IC50a virtual ground, LEVEL VR19 100k(B) with C120 220p as feedback
+* --- VCA: Q65 (S) saturated as a voltage-controlled resistor, base from ENV via R403 1M,
+*     collector on the R418 node, emitter on IC50a's virtual ground; LEVEL VR19 100k(B) || C120 220p
 R403 env b65 1Meg
-Q65  vg b65 em Q2SC2603
-RVR19 vg o50a {100k*level+100}
-C120 vg o50a 220p
-X50a 0 vg o50a vp vn opamp
+Q65  em b65 vg Q2SC2603
+RVR19 vg out {100k*level+100}
+C120 vg out 220p
+X50a 0 vg out vp vn opamp
 
-* --- output high-pass IC50b: C121, C122 0.01u, R422 22k to the inverting node, R420 220k, gain 1+R421/R419 = 2
-C121 o50a h1 0.01u
+* --- IC50b, drawn as the output: Sallen-Key high-pass C121, C122 0.01u, R422 22k to the inverting
+*     node, R420 220k, gain 1+R421/R419 = 2. The voice output is taken at IC50a instead (Roland's p.9
+*     oscillogram and Lemus's five units, see the reading doc); IC50b stays as IC50a's load, o50b
+*     is its output for comparison.
+C121 out h1 0.01u
 C122 h1 h2 0.01u
 R420 h2 0 220k
 R422 h1 n50b 22k
-R421 n50b out 4.7k
+R421 n50b o50b 4.7k
 R419 n50b 0 4.7k
-X50b h2 n50b out vp vn opamp
+X50b h2 n50b o50b vp vn opamp
 
 .options method=gear reltol=1e-4
-.tran 5u 400m uic
+.save v(out) v(o50b) v(env) v(acc)
+* 96 kHz output grid, 2 us internal step; the operating point (no uic) starts every node at rest
+.tran 10.41667u 400m 0 2u
 
 .control
 run
-wrdata rim_shot_out.txt v(out) v(exc) v(env) v(f1) v(f2) v(f3) v(sum) v(o50a)
+linearize v(out) v(o50b) v(env) v(acc)
+wrdata rim_shot_out.txt v(out) v(o50b) v(env) v(acc)
 .endc
 .end

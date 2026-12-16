@@ -1,4 +1,5 @@
 mod audio;
+mod control;
 mod operation;
 mod panel;
 
@@ -8,7 +9,7 @@ use std::sync::Arc;
 
 use gpui::{App, Bounds, WindowBounds, WindowOptions, prelude::*, px, size};
 use gpui_platform::application;
-use tr909::machine::Shared;
+use tr909::machine::{Selection, Shared};
 use tr909::memory::Memory;
 
 fn main() {
@@ -16,8 +17,14 @@ fn main() {
     let saved = std::fs::read(&path).ok().and_then(|bytes| Memory::from_bytes(&bytes));
     let seed = saved.is_none();
     let shared = Arc::new(Shared::new(saved.unwrap_or_default()));
-    load_deep_house_groove(&shared, seed);
+    // Patterns I-1 and I-2. Tempo, total accent and knobs are panel settings on the 909, not pattern data,
+    // so only those of the groove that starts playing are applied.
+    shared.select(Selection { first: 0, last: 0, ..Selection::default() });
+    load_deep_house_groove(&shared, seed, false);
+    shared.select(Selection { first: 1, last: 1, ..Selection::default() });
+    load_detroit_techno_groove(&shared, seed, true);
     let _stream = audio::start(shared.clone());
+    control::listen(shared.clone());
     application().run(move |cx: &mut App| {
         keep_memory(shared.clone(), path, cx);
         cx.text_system()
@@ -50,8 +57,7 @@ fn main() {
 
 /// A 90s New Jersey deep house groove at 122 BPM: four-on-the-floor kick, clap on 2 and 4,
 /// off-beat open hats over sixteenth closed hats, syncopated rim shots and a low tom answer.
-/// The groove is pattern 1 of group 1, bank I; its notes are written only into a fresh memory.
-fn load_deep_house_groove(shared: &Shared, seed: bool) {
+fn load_deep_house_groove(shared: &Shared, seed: bool, play: bool) {
     const ROWS: [(usize, &str); 8] = [
         (0, "x...x...x...x..."),
         (6, "....x.......x..."),
@@ -63,26 +69,64 @@ fn load_deep_house_groove(shared: &Shared, seed: bool) {
         (10, "x.x.x.x.x.x.x.x."),
     ];
     if seed {
-        for (track, row) in ROWS {
-            for (step, cell) in row.chars().enumerate() {
-                if cell == 'x' {
-                    shared.toggle_step(track, step);
-                }
+        write_groove(shared, &ROWS, &[4, 12]);
+    }
+    if play {
+        shared.set_tempo(122.0);
+        shared.set_total_accent(0.6);
+        // BD tuned down with a long decay and softer attack, LT tuned down, ride pulled back.
+        shared.set_knob(0, 0, 0.35);
+        shared.set_knob(0, 2, 0.6);
+        shared.set_knob(0, 3, 0.9);
+        shared.set_knob(2, 0, 0.3);
+        shared.set_knob(9, 0, 0.35);
+        shared.set_running(true);
+    }
+}
+
+/// A 90s Detroit techno groove at 138 BPM: driving kick, sixteenth hats with off-beat accents,
+/// a 3-3-3-3-2-2 rim shot figure against high, short toms.
+fn load_detroit_techno_groove(shared: &Shared, seed: bool, play: bool) {
+    const ROWS: [(usize, &str); 7] = [
+        (0, "x...x...x...x..."),
+        (6, "....x.......x..."),
+        (7, "xx.xxx.xxx.xxx.x"),
+        (8, "..x...x...x...x."),
+        (5, "x..x..x..x..x.x."),
+        (2, "......x.......x."),
+        (4, "...x.......x...."),
+    ];
+    if seed {
+        write_groove(shared, &ROWS, &[2, 6, 10, 14]);
+    }
+    if play {
+        shared.set_tempo(138.0);
+        shared.set_total_accent(0.8);
+        shared.set_knob(0, 0, 0.55);
+        shared.set_knob(0, 2, 1.0);
+        shared.set_knob(0, 3, 0.45);
+        shared.set_knob(2, 0, 0.7);
+        shared.set_knob(2, 2, 0.3);
+        shared.set_knob(4, 0, 0.75);
+        shared.set_knob(4, 2, 0.3);
+        shared.set_knob(7, 1, 0.3);
+        shared.set_knob(7, 2, 0.35);
+        shared.set_running(true);
+    }
+}
+
+/// Writes rows and total accents into the selected pattern.
+fn write_groove(shared: &Shared, rows: &[(usize, &str)], accents: &[usize]) {
+    for &(track, row) in rows {
+        for (step, cell) in row.chars().enumerate() {
+            if cell == 'x' {
+                shared.toggle_step(track, step);
             }
         }
-        for step in [4, 12] {
-            shared.toggle_accent(step);
-        }
     }
-    shared.set_tempo(122.0);
-    shared.set_total_accent(0.6);
-    // BD tuned down with a long decay and softer attack, LT tuned down, ride pulled back.
-    shared.set_knob(0, 0, 0.35);
-    shared.set_knob(0, 2, 0.6);
-    shared.set_knob(0, 3, 0.9);
-    shared.set_knob(2, 0, 0.3);
-    shared.set_knob(9, 0, 0.35);
-    shared.set_running(true);
+    for &step in accents {
+        shared.toggle_accent(step);
+    }
 }
 
 /// `$TR909_MEMORY`, else `~/.tr909/memory.bin`.

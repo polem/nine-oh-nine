@@ -416,7 +416,12 @@ impl Operator {
                 self.recall();
             }
             (_, Some(Entry::Insert)) => {
-                memory.insert_measure(s.bank, s.track, self.cursor, s.first);
+                let mut at = self.cursor;
+                let mut id = s.first;
+                while id <= s.last && memory.insert_measure(s.bank, s.track, at, id) {
+                    at += 1;
+                    id = memory.chain_of(s.bank, id).1 + 1;
+                }
             }
             (_, Some(Entry::CopyMeasures { first: None, digits })) => {
                 self.entry = Some(Entry::CopyMeasures { first: Some(digits.map_or(self.cursor, |n| n.max(1) - 1)), digits: None });
@@ -435,7 +440,7 @@ impl Operator {
             (_, Some(_)) => {}
             (_, None) => match s.mode {
                 Mode::TrackWrite => self.enter_measure(),
-                Mode::PatternPlay | Mode::PatternWrite => {
+                Mode::PatternWrite => {
                     if let Some((first, last)) = self.last_keys.take() {
                         if first == last {
                             memory.unchain(s.bank, first);
@@ -444,7 +449,7 @@ impl Operator {
                         }
                     }
                 }
-                Mode::TrackPlay => {}
+                Mode::PatternPlay | Mode::TrackPlay => {}
             },
         }
         self.hold = None;
@@ -483,7 +488,7 @@ impl Operator {
             _ => None,
         };
         let value = match (self.show, keyed) {
-            (Show::Refused, _) => return "---".into(),
+            (Show::Refused, _) => return "000".into(),
             (Show::Available, _) => memory.available(s.bank),
             (_, Some(n)) => n,
             _ if self.hold == Some(Hold::Tempo) => self.shared.tempo().round() as usize,
@@ -564,14 +569,22 @@ mod tests {
     }
 
     #[test]
-    fn two_keys_in_pattern_play_select_a_block_and_enter_chains_it() {
+    fn two_keys_in_pattern_play_select_a_block() {
         let mut op = operator();
         op.press(Key::Main(0), true);
         op.press(Key::Main(4), false);
 
         assert_eq!((op.selection().first, op.selection().last), (0, 4));
-        press(&mut op, &[Key::Enter]);
-        assert_eq!(op.shared.memory().chain_of(0, 2), (0, 4));
+    }
+
+    #[test]
+    fn two_keys_and_enter_in_pattern_write_chain_the_patterns_between() {
+        let mut op = operator();
+        press(&mut op, &[Key::Shift, Key::Pattern(0)]);
+        op.press(Key::Main(6), true);
+        press(&mut op, &[Key::Main(9), Key::Enter]);
+
+        assert_eq!(op.shared.memory().chain_of(0, 7), (6, 9));
     }
 
     #[test]

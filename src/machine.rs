@@ -267,6 +267,7 @@ impl Shared {
     }
     /// START: plays the selection from its beginning.
     pub fn start(&self) {
+        self.jump.store(0, Ordering::Relaxed);
         self.restart.store(true, Ordering::Relaxed);
         self.set_running(true);
     }
@@ -300,11 +301,9 @@ impl Shared {
     pub fn playhead(&self) -> usize {
         self.playhead.load(Ordering::Relaxed) as usize
     }
-    /// Pattern currently sounding.
     pub fn playing(&self) -> PatternId {
         self.playing.load(Ordering::Relaxed) as PatternId
     }
-    /// Track measure currently sounding, from 0.
     pub fn measure(&self) -> usize {
         self.measure.load(Ordering::Relaxed) as usize
     }
@@ -336,6 +335,8 @@ pub struct Machine {
     sample_rate: f64,
     applied_knobs: Vec<f32>,
     running: bool,
+    /// Mode of the bar now playing.
+    mode: Mode,
     bank: usize,
     pattern: PatternId,
     settings: Settings,
@@ -361,6 +362,7 @@ impl Machine {
             sample_rate,
             applied_knobs: vec![f32::NAN; knob_count()],
             running: false,
+            mode: Mode::PatternPlay,
             bank: 0,
             pattern: 0,
             settings: Settings::default(),
@@ -411,6 +413,7 @@ impl Machine {
     /// Back to the first step of the selection, or of the track's first measure.
     fn rewind(&mut self) {
         let selection = self.shared.selection();
+        self.mode = selection.mode;
         self.bank = selection.bank;
         self.pattern = selection.first;
         self.step = 0;
@@ -459,7 +462,7 @@ impl Machine {
         }
         if self.beat_tick == 0 && self.shared.guide() && selection.mode == Mode::PatternWrite {
             let volts = self.accent_volts(false, false);
-            trigger(&mut self.voices, &TRACKS[RIM_SHOT], volts);
+            self.voices[TRACKS[RIM_SHOT].voice].trigger(TRACKS[RIM_SHOT].variant, volts);
         }
         self.beat_tick = (self.beat_tick + 1) % TICKS_PER_QUARTER;
         self.tick += 1;
@@ -481,7 +484,12 @@ impl Machine {
             self.pattern += 1;
             return;
         }
+        let from = std::mem::replace(&mut self.mode, selection.mode);
         match selection.mode {
+            Mode::TrackPlay if from != Mode::TrackPlay => {
+                self.bank = selection.bank;
+                self.go_to_measure(0);
+            }
             Mode::TrackPlay => {
                 let next = self.measure + 1;
                 let end = self.shared.memory.track_len(self.bank, selection.track);
@@ -507,10 +515,10 @@ impl Machine {
             }
             let volts = self.accent_volts(total, note.accent);
             if note.flam && index < FLAMMABLE {
-                trigger(&mut self.voices, track, grace);
+                self.voices[track.voice].trigger(track.variant, grace);
                 self.flams[index] = Some((flam_samples, volts));
             } else {
-                trigger(&mut self.voices, track, volts);
+                self.voices[track.voice].trigger(track.variant, volts);
             }
         }
     }
@@ -519,7 +527,7 @@ impl Machine {
         for (index, flam) in self.flams.iter_mut().enumerate() {
             if let Some((samples, volts)) = flam {
                 if *samples == 0 {
-                    trigger(&mut self.voices, &TRACKS[index], *volts);
+                    self.voices[TRACKS[index].voice].trigger(TRACKS[index].variant, *volts);
                     *flam = None;
                 } else {
                     *samples -= 1;
@@ -541,7 +549,7 @@ impl Machine {
             }
             let accent = hits & (1 << (16 + index)) != 0;
             let volts = self.accent_volts(false, accent);
-            trigger(&mut self.voices, track, volts);
+            self.voices[track.voice].trigger(track.variant, volts);
             if writing {
                 let note = Note { on: true, accent: accent && ACCENTABLE.contains(&index), flam: false };
                 self.shared.memory.set_note(self.bank, self.pattern, index, step, note);
@@ -575,21 +583,6 @@ impl Machine {
             }
         }
     }
-}
-
-/// Voices still modelled with the old accent input (accent buffer volts, 6 V normal, 6–12 V accented)
-/// rather than DAC volts; their circuit rework is in progress. Remove each one as it is ported.
-const LEGACY_ACCENT_VOICES: [usize; 6] = [1, 3, 4, 5, 6, 7];
-
-fn trigger(voices: &mut [Box<dyn Voice>], track: &Track, dac_volts: f64) {
-    let accent = if LEGACY_ACCENT_VOICES.contains(&track.voice) {
-        let code = dac_volts * 63.0 / 5.0;
-        let (low, high) = ACCENTED_CODES;
-        6.0 + 6.0 * ((code - low as f64) / (high - low) as f64).clamp(0.0, 1.0)
-    } else {
-        dac_volts
-    };
-    voices[track.voice].trigger(track.variant, accent);
 }
 
 #[cfg(test)]
@@ -828,6 +821,26 @@ mod tests {
 
         assert_eq!((times(&hits[0]), times(&hits[1])), (vec![96_000], vec![0, 192_000]));
         assert!(!shared.running());
+    }
+
+    #[test]
+    fn a_track_selected_during_pattern_play_starts_at_its_first_measure_on_the_next_bar() {
+        let shared = at_120();
+        shared.memory().set_note(0, 1, SD, 0, ON);
+        shared.memory().set_note(0, 2, CP, 0, ON);
+        for (measure, id) in [1, 2].into_iter().enumerate() {
+            shared.memory().enter_measure(0, 0, measure, id);
+        }
+        let logs: Vec<_> = (0..VOICE_COUNT).map(|_| Arc::new(Mutex::new(Vec::new()))).collect();
+        let voices = logs.iter().map(|log| Box::new(Probe { clock: 0, hits: log.clone() }) as Box<dyn Voice>).collect();
+        let mut machine = Machine::new(48_000.0, shared.clone(), voices);
+        shared.set_running(true);
+
+        machine.render(&mut vec![0.0; 20_000]);
+        shared.select(Selection { mode: Mode::TrackPlay, ..Selection::default() });
+        machine.render(&mut vec![0.0; 200_000]);
+
+        assert_eq!((times(&logs[1].lock().unwrap()), times(&logs[4].lock().unwrap())), (vec![96_000], vec![192_000]));
     }
 
     #[test]
