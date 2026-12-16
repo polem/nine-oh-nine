@@ -1,0 +1,106 @@
+* TR-909 rim shot, voicing board (service notes, Jun 15 1984, p.11, grid H-J/5-10)
+* Component refs/values read from the scan, later boards (SN 415300 and up: R417 3.3k).
+* STUB = block not traced, replaced by a behavioural source. See ../docs/rim-shot-reading.md.
+
+.param vacc=10      ; IC48b output (accent buffer) during TRIG (STUB amplitude, as BD's vacc)
+.param ttrig=2m     ; TRIG width, 2 ms per service notes p.5
+.param level=0.5    ; VR19 100k(B) LEVEL position 0..1
+
+VCCP vp 0 15
+VCCN vn 0 -15
+
+* --- op-amp: M5218 class, rail-clamped, ~1 V/us slew, ~3 MHz GBW (as bd.cir)
+.subckt opamp p n out vp vn
+G1 0 b cur={1m*tanh(20*V(p,n))}
+Rb b 0 1Meg
+Cb b 0 1n
+Dhi b hi dclamp
+Vhi hi 0 13.5
+Dlo lo b dclamp
+Vlo lo 0 -13.5
+E1 o 0 b 0 1
+Ro o out 50
+.model dclamp D(Is=1e-12 N=0.05)
+.ends
+
+.model D1SS133 D(Is=2.5n N=1.75 Rs=0.6 Cjo=2p Vj=0.7 M=0.33 Tt=4n Bv=90)
+.model Q2SC2603 NPN(Is=1e-14 Bf=300 Br=6 Vaf=100 Cje=8p Cjc=4p Tf=0.4n Tr=50n)
+.model Q2SA1115 PNP(Is=1e-14 Bf=250 Vaf=80 Cje=10p Cjc=6p Tf=0.5n Tr=60n)
+
+* --- TRIG input: 5 V positive pulse, 2 ms (service notes p.5)
+Vtin tin 0 PULSE(0 5 201m 1u 1u {ttrig} 10)
+
+* --- front end: C111 differentiates TRIG into Q63 (R399 22k / R398 10k) and, through D89, into the
+*     R396/R395 22k divider whose midpoint excites the three resonators
+C111 tin x 0.018u
+R399 x b63 22k
+R398 b63 0 10k
+Q63  c63 b63 0 Q2SC2603
+D89  x y89 D1SS133
+R396 y89 exc 22k
+R395 exc 0 22k
+
+* --- accent gate: IC48b (gain 1+R406/R397 = 3.1) output is the STUB source; Q63 pulls Q64 base low
+*     through R400/D90, Q64 charges ENV (C119) through R401
+Vacc acc 0 {vacc}
+R402 acc b64 1Meg
+Q64  c64 b64 acc Q2SA1115
+R400 b64 a90 47k
+D90  a90 c63 D1SS133
+R401 c64 env 2.7k
+C119 env 0 0.047u
+
+* --- resonators: non-inverting op-amps with a bridged-T (two C in series, 2.2k shunt, bridge R) as feedback
+* F1 IC48a: C113, C112 0.01u, R394 2.2k, R407 470k
+X48a exc f1n f1 vp vn opamp
+C113 f1n f1m 0.01u
+C112 f1m f1 0.01u
+R394 f1m 0 2.2k
+R407 f1n f1 470k
+* F2 IC49a: C116, C115 0.027u, R411 2.2k, R414 330k
+X49a exc f2n f2 vp vn opamp
+C116 f2n f2m 0.027u
+C115 f2m f2 0.027u
+R411 f2m 0 2.2k
+R414 f2n f2 330k
+* F3 IC49b: C118, C117 0.0047u, R404 2.2k, R416 470k
+X49b exc f3n f3 vp vn opamp
+C118 f3n f3m 0.0047u
+C117 f3m f3 0.0047u
+R404 f3m 0 2.2k
+R416 f3n f3 470k
+
+* --- mix: R408 12k, R415 12k, R417 3.3k into node sum, clipped by D91/D92; R423 12k / R418 680 divider
+R408 f1 sum 12k
+R415 f2 sum 12k
+R417 f3 sum 3.3k
+D91  sum 0 D1SS133
+D92  0 sum D1SS133
+R423 sum em 12k
+R418 em 0 680
+
+* --- VCA: Q65 saturated as a voltage-controlled resistor, base from ENV via R403 1M,
+*     collector into IC50a virtual ground, LEVEL VR19 100k(B) with C120 220p as feedback
+R403 env b65 1Meg
+Q65  vg b65 em Q2SC2603
+RVR19 vg o50a {100k*level+100}
+C120 vg o50a 220p
+X50a 0 vg o50a vp vn opamp
+
+* --- output high-pass IC50b: C121, C122 0.01u, R422 22k to the inverting node, R420 220k, gain 1+R421/R419 = 2
+C121 o50a h1 0.01u
+C122 h1 h2 0.01u
+R420 h2 0 220k
+R422 h1 n50b 22k
+R421 n50b out 4.7k
+R419 n50b 0 4.7k
+X50b h2 n50b out vp vn opamp
+
+.options method=gear reltol=1e-4
+.tran 5u 400m uic
+
+.control
+run
+wrdata rim_shot_out.txt v(out) v(exc) v(env) v(f1) v(f2) v(f3) v(sum) v(o50a)
+.endc
+.end

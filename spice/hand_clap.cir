@@ -1,0 +1,86 @@
+* TR-909 hand clap, voicing board (service notes, Jun 15 1984, p.11, grid H-J/11-16)
+* Component refs/values read from the scan. STUB = block not traced, replaced by a behavioural source.
+* See ../docs/hand-clap-reading.md. The IC29 (AN6912) multi-hit generator and the Q38 pair that turns
+* it into the BA662A control current are STUBBED: the scan does not give a self-consistent reading.
+
+.param vacc=10      ; Q36 collector (accent level switched by TRIG) during TRIG (STUB amplitude)
+.param ttrig=2m     ; TRIG width, 2 ms per service notes p.5
+.param level=0.5    ; VR20 50k(B) LEVEL position 0..1
+.param ntest=1      ; amplitude of the deterministic test sine on the NOISE net, 0 for pure DC
+* clap envelope (STUB for IC29 a-d, Q40, C65, Q38): 3 hits 10 ms apart, each decaying with 3 ms
+.param ipk=50u hitgap=10m hittau=3m
+
+VCCP vp 0 15
+VCCN vn 0 -15
+
+* --- op-amp: M5218 class, rail-clamped, ~1 V/us slew, ~3 MHz GBW (as bd.cir)
+.subckt opamp p n out vp vn
+G1 0 b cur={1m*tanh(20*V(p,n))}
+Rb b 0 1Meg
+Cb b 0 1n
+Dhi b hi dclamp
+Vhi hi 0 13.5
+Dlo lo b dclamp
+Vlo lo 0 -13.5
+E1 o 0 b 0 1
+Ro o out 50
+.model dclamp D(Is=1e-12 N=0.05)
+.ends
+
+.model D1SS133 D(Is=2.5n N=1.75 Rs=0.6 Cjo=2p Vj=0.7 M=0.33 Tt=4n Bv=90)
+.model Q2SC2603 NPN(Is=1e-14 Bf=300 Br=6 Vaf=100 Cje=8p Cjc=4p Tf=0.4n Tr=50n)
+
+* --- NOISE net (STUB source for the shared 4006 LFSR). Deterministic: DC 7.5 V plus a test sine at the
+*     band-pass centre starting at the hit, used for the references. Random alternative, as bd.cir:
+* Vnz nz 0 dc 0 trrandom(1 20u 0 7.5)
+Vnz nz 0 dc 7.5 sin(7.5 {ntest} 960 201m)
+
+* --- band-pass IC26b: multiple feedback, R208 47k in, R209 10k to ground, C42/C43 4.7n, R207 150k
+R208 nz bx 47k
+R209 bx 0 10k
+C42  bx bn 0.0047u
+C43  bx bp 0.0047u
+R207 bn bp 150k
+X26b 0 bn bp vp vn opamp
+
+* --- clap path: C56 0.022u, R202 39k / R201 1k into the BA662A (IC30) input
+C56  bp a1 0.022u
+R202 a1 p2 39k
+R201 p2 0 1k
+* BA662A modelled by function as a bipolar OTA: Iout = Iabc * tanh(Vin / 2VT), into R237 82k,
+* coupled into the output summing node by C58 1n
+Biabc iabc 0 V = ipk*(u(time-201m)*u(201m+hitgap-time)*exp(-(time-201m)/hittau) + u(time-201m-hitgap)*u(201m+2*hitgap-time)*exp(-(time-201m-hitgap)/hittau) + u(time-201m-2*hitgap)*exp(-(time-201m-2*hitgap)/hittau))
+Bota 0 ota I = V(iabc)*tanh(V(p2)/(2*0.02585))
+R237 ota 0 82k
+C58  ota vg 0.001u
+
+* --- reverb path: C55 0.47u, R204 1k, C57 0.47u to ground, R205 3.3k into R203 47 (Q37 emitter node)
+C55  bp b1 0.47u
+R204 b1 m 1k
+C57  m 0 0.47u
+R205 m e37 3.3k
+R203 e37 0 47
+
+* --- reverb envelope: TRIG front end (IC26a, Q33, Q36) STUBBED as a vacc pulse; D32 charges C59 0.1u,
+*     R233 470k into C61 0.1u (D33 clamp), R234 470k into Q37's base
+Vtrg trg 0 PULSE(0 {vacc} 201m 10u 10u {ttrig} 10)
+D32  trg c59 D1SS133
+C59  c59 0 0.1u
+R233 c59 rm 470k
+C61  rm 0 0.1u
+D33  0 rm D1SS133
+R234 rm b37 470k
+Q37  vg b37 e37 Q2SC2603
+
+* --- output: summing op-amp with LEVEL VR20 50k(B) as feedback
+RVR20 vg out {50k*level+100}
+X29 0 vg out vp vn opamp
+
+.options method=gear reltol=1e-4
+.tran 5u 600m uic
+
+.control
+run
+wrdata hand_clap_out.txt v(out) v(bp) v(iabc) v(c59) v(rm) v(ota) v(m) v(bx)
+.endc
+.end
