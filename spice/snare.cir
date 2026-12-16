@@ -1,12 +1,12 @@
-* TR-909 snare drum, voicing board (service notes, Jun 15 1984, p.11, grid O-R/2-11; text p.6)
-* Component refs/values read from the scan. STUB = block not traced from the schematic,
-* replaced by a behavioural source. See ../docs/snare-reading.md for uncertain reads.
+* TR-909 snare drum, voicing board VG 73133090, PCB 2291084903 (late board; service notes Jun 15 1984,
+* p.11, grid O-R/2-11; text p.6). Every part is read from the 400 dpi scan except R258's value
+* and the transistor models; see ../docs/snare-reading.md.
 
 .param tune=0.5     ; VR6 10k(B) position 0..1
 .param level=0.5    ; VR8 50k(B) LEVEL position 0..1
 .param tone=0.5     ; VR7 500k(B) position 0..1, 1 = longest ENV4 decay
 .param snappy=0.5   ; VR9 10k(B) position 0..1
-.param vacc=10      ; accent level on the ENV2..ENV5 sources during TRIG (STUB amplitude)
+.param code=10      ; accent DAC code 0..63 (10 normal, 21 accented at TOTAL ACCENT 0, 47 high)
 .param ttrig=2m     ; TRIG width, 2 ms per service notes p.5
 
 VCCP vp 0 15
@@ -41,9 +41,10 @@ DNI vss in dprot
 
 .model D1SS133 D(Is=2.5n N=1.75 Rs=0.6 Cjo=2p Vj=0.7 M=0.33 Tt=4n Bv=90)
 .model Q2SC2603 NPN(Is=1e-14 Bf=300 Br=6 Vaf=100 Cje=8p Cjc=4p Tf=0.4n Tr=50n)
+* 2SA1115 capacitances are guesses; Cjc sets how long Q41 keeps feeding ENV5 after TRIG
 .model Q2SA1115 PNP(Is=1e-14 Bf=250 Vaf=80 Cje=10p Cjc=6p Tf=0.5n Tr=60n)
-* 2SD1469-R muting transistor: reverse hFE taken from the 2SC2878 class (150 typ), not from a datasheet
-.model Q2SD1469 NPN(Is=1e-14 Bf=300 Br=150 Vaf=100 Cje=8p Cjc=4p Tf=0.4n Tr=50n)
+* 2SD1469-R: reverse hFE 50 = Ebers-Moll for Vce(sat) ~6 mV at Ic/Ib = 10 (figure per Lemus models.cir, unchecked)
+.model Q2SD1469 NPN(Is=1e-14 Bf=300 Br=50 Vaf=100 Cje=8p Cjc=4p Tf=0.4n Tr=50n)
 
 * --- TRIG input: 5 V positive pulse, 2 ms (service notes p.5); the circuit settles 200 ms first
 Vtin tin 0 PULSE(0 5 201m 1u 1u {ttrig} 10)
@@ -56,6 +57,27 @@ R246 c39 b40 22k
 R244 vp b40 10k
 R245 vp e40 100
 Q40  tb b40 e40 Q2SA1115
+
+* --- Accent: the DAC (RM0621, 2.54k) into IC34b x3.13 (R240 4.7k, R241 10k) = acc; IC34a inverts
+*     it x0.1 (R255 100k, R243 10k) as ENV4's discharge return. Q41 gates acc onto the ENV2/3/5 line
+*     (gacc) while Q39 conducts (R257, D58). Q42 charges ENV4 through D60; its base (R256 1M) is held
+*     low through D61 during TRIG and by C68 after it.
+Vdac dac 0 {5*code/63}
+Rdac dac p34b 2.54k
+R240 n34b 0 4.7k
+R241 n34b acc 10k
+X34b p34b n34b acc vp vn opamp
+R255 acc n34a 100k
+R243 n34a a34a 10k
+X34a 0 n34a a34a vp vn opamp
+R257 b41 d58 100k
+D58  d58 c39 D1SS133
+Q41  gacc b41 acc Q2SA1115
+C68  acc x68 0.0068u
+R256 b42 x68 1Meg
+D61  x68 c39 D1SS133
+Q42  c42 b42 acc Q2SA1115
+D60  c42 env4 D1SS133
 
 * --- IC35: ENV1 = TUNE level + trigger kick. IC35a follower -> VDD of IC36, IC35b inverter -> VSS, both
 *     with feedback taken after the R250/R253 1k, so the rails stay stiff; D57 RD18JB2 caps VDD-VSS at 18 V
@@ -90,7 +112,7 @@ Xi1  i1 o1 vdd vss inv4069
 R261 o1 n37b 47k
 C69  n37b vco1 0.01u
 X37b 0 n37b vco1 vp vn opamp
-R258 tb b44 100k
+R258 tb b44 1Meg
 Q44  c44 b44 n37b Q2SC2603
 R263 c44 vco1 10k
 
@@ -110,46 +132,44 @@ R267 tb b45 1Meg
 Q45  c45 b45 n38b Q2SC2603
 R268 c45 vco2 10k
 
-* --- Body sources (STUB for the Q4 accent gate): accent level during TRIG on ENV3 and ENV2
-Venv tenv 0 PULSE(0 {vacc} 201m 10u 10u {ttrig} 10)
-
-* --- VCO-1 path: R283 10k into D65/D66, R288 1.5k, R289 47; VCA Q50, base from ENV3 via D68, C83 0.1u,
-*     R291 220k, C70 0.0047u, R290 22k; Q46 (R281 100k, R282 22k) mutes it during TRIG
+* --- VCO-1 path: R283 10k into D65/D66, R288 1.5k, R289 47; VCA Q50 (collector on R289, emitter into
+*     IC40b's sum), base from ENV3 via D68, C83 0.1u, R291 220k, C70 0.0047u, R290 22k; Q46 (R281 100k,
+*     R282 22k) mutes it during TRIG
 R283 vco1 s1 10k
 D65  0 s1 D1SS133
 D66  s1 0 D1SS133
 R288 s1 e50 1.5k
 R289 e50 0 47
-D68  tenv env3 D1SS133
+D68  gacc env3 D1SS133
 C83  env3 0 0.1u
 R291 env3 m50 220k
 C70  m50 0 0.0047u
 R290 m50 b50 22k
-Q50  vg b50 e50 Q2SC2603
+Q50  e50 b50 vg Q2SC2603
 R281 tb b46 100k
 R282 b46 0 22k
 Q46  m50 b46 0 Q2SC2603
 
-* --- VCO-2 path: R305 10k into D69/D70, R304 2.2k, R303 47; VCA Q51, base from ENV2 via D67, C82 0.047u,
-*     R295 220k, C79 0.01u, R293 220k; Q49 (R292 100k, R296 22k) mutes it during TRIG
+* --- VCO-2 path: R305 10k into D69/D70, R304 2.2k, R303 47; VCA Q51 (as Q50), base from ENV2 via D67,
+*     C82 0.047u, R295 220k, C79 0.01u, R293 220k; Q49 (R292 100k, R296 22k) mutes it during TRIG
 R305 vco2 s2 10k
 D69  0 s2 D1SS133
 D70  s2 0 D1SS133
 R304 s2 e51 2.2k
 R303 e51 0 47
-D67  tenv env2 D1SS133
+D67  gacc env2 D1SS133
 C82  env2 0 0.047u
 R295 env2 m51 220k
 C79  m51 0 0.01u
 R293 m51 b51 220k
-Q51  vg b51 e51 Q2SC2603
+Q51  e51 b51 vg Q2SC2603
 R292 tb b49 100k
 R296 b49 0 22k
 Q49  m51 b49 0 Q2SC2603
 
 * --- NOISE net (shared 4006 LFSR, 0..15 V). Constant 7.5 V = noise off for deterministic runs.
 Vnz nz 0 dc 7.5
-* Uniform 7.5 +/- 13 V at the 455 kHz clock: same 7.5 V standard deviation as the 0/15 V LFSR bits.
+* Uniform 7.5 +/- 13 V at the 300 kHz clock: same 7.5 V standard deviation as the 0/15 V LFSR bits.
 * Vnz nz 0 dc 0 trrandom(1 3.333u 0 13 7.5)
 
 * --- Snappy filters: R286 10k / R285 3.3k, C85 0.015u, R302 220k; Sallen-Key low-pass IC40a
@@ -169,35 +189,30 @@ R276 h1 hp 6.8k
 R277 h2 0 47k
 X39a h2 hp hp vp vn opamp
 
-* --- Snappy VCAs into IC39b virtual ground (sg):
-*     Q48 2SD1469: emitter on R299 4.7k / R298 47 fed by C80 0.022u from the low-pass; base from ENV4 via R297 220k
-*     Q47 2SD1469: emitter on R278 22k / R279 47 fed by the high-pass; base from ENV5 via D64, C73 470p, R280 220k;
-*     Q43 (R266 100k, R265 22k) mutes it during TRIG
+* --- Snappy VCAs, emitters into IC39b's virtual ground (sg):
+*     Q48 2SD1469: collector on R299 4.7k / R298 47 fed by C80 0.022u from the low-pass; base from ENV4 via R297 220k
+*     Q47 2SD1469: collector on R278 2.2k / R279 47 fed by the high-pass; base from ENV5 (gacc via D64 onto
+*     C73 470p) through R280 220k; Q43 (R266 100k, R265 22k) holds its base down during TRIG
 C80  lp c80 0.022u
 R299 c80 e48 4.7k
 R298 e48 0 47
-Q48  sg b48 e48 Q2SD1469
-R278 hp e47 22k
+Q48  e48 b48 sg Q2SD1469
+R278 hp e47 2.2k
 R279 e47 0 47
-Q47  sg b47 e47 Q2SD1469
+Q47  e47 b47 sg Q2SD1469
 R266 tb b43 100k
 R265 b43 0 22k
 Q43  b47 b43 0 Q2SC2603
 
-* --- ENV4 (STUB source for Q42 emitter follower from IC34a ACC): accent level minus Vbe during TRIG through D60
-*     into C67 0.47u (D59 clamp), discharged by TONE VR7 500k(B) + R254 100k (return taken as ground)
-Venv4 t4 0 PULSE(0 {vacc-0.65} 201m 10u 10u {ttrig} 10)
-D60  t4 env4 D1SS133
+* --- ENV4: C67 0.47u (D59 clamp) charged by Q42, discharged by TONE VR7 500k(B) + R254 100k into IC34a
 C67  env4 0 0.47u
 D59  0 env4 D1SS133
 RVR7 env4 r254 {500k*tone+1}
-R254 r254 0 100k
+R254 r254 a34a 100k
 R297 env4 b48 220k
 
-* --- ENV5 (STUB for the Q41 gate / IC34b / C68-R256 network): accent level rising at TRIG and decaying
-*     with C68 0.0068u * R256 1M = 6.8 ms after TRIG; into D64, C73 470p, R280 220k to Q47 base
-Venv5 t5 0 EXP(0 {vacc} 201m 10u {201m+ttrig} 6.8m)
-D64  t5 env5 D1SS133
+* --- ENV5
+D64  gacc env5 D1SS133
 C73  env5 0 470p
 R280 env5 b47 220k
 
@@ -217,6 +232,6 @@ X40b 0 vg out vp vn opamp
 
 .control
 run
-wrdata sd_out.txt v(out) v(vco1) v(vco2) v(vdd) v(vss) v(env3) v(m50) v(env4) v(so) v(tb)
+wrdata sd_out.txt v(out) v(vco1) v(vco2) v(vdd) v(vss) v(env3) v(m50) v(env4) v(so) v(tb) v(env5) v(gacc) v(c78)
 .endc
 .end
