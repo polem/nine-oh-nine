@@ -3,7 +3,7 @@
 * See ../docs/rom-voices-reading.md. The ROM, counters and latch are a behavioural source: a test
 * tone quantised to the 6-bit DAC, one code per ROM clock (fclk from rom_clock.cir), held after the end.
 
-.param fclk=38030   ; ROM clock, half the IC72c/d oscillator (rom_clock.cir)
+.param fclk=30540   ; ROM clock: rate measured on a real 909 (rom-voices-reading.md); rom_clock.cir gives 38030
 .param ftone=3000   ; test tone stored in the "ROM"
 .param closed=5     ; CLOSED/OPEN line: 5 = closed hat, 0 = open
 .param vacc=5       ; accent DAC open-circuit voltage (5 V * code / 63), behind 2.54k
@@ -110,7 +110,7 @@ meas tran a3 rms v(out) from=210m to=230m
 meas tran a4 rms v(out) from=230m to=260m
 meas tran a5 rms v(out) from=260m to=320m
 meas tran a6 rms v(out) from=320m to=420m
-meas tran a7 rms v(out) from=440m to=500m
+meas tran a7 rms v(out) from=481m to=500m
 alterparam closed=0
 alterparam samples=24576
 reset

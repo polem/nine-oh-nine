@@ -19,12 +19,12 @@ All three are a two-gate 4011UB astable, then a 4013 toggle that halves it. Supp
 - TRIG is differentiated (C159 100p / R491 100k hi-hat, C50 / R189 crash, C40 / R188 ride) into a ~10 µs pulse that resets the counters and flip-flops: playback restarts on every hit.
 - Frequency, from `spice/rom_clock.cir`: gates are switches at VDD/2 with 455 Ω outputs (the TC4069UB IOL figure the snare already uses), 5 pF inputs and clamp diodes, the second gate following the first's logic state. (With both gates as continuous functions of their input nodes, ngspice finds an analog stall of ~1 µs at every edge, about 10 % on the period; propagation delay prevents it in real gates.)
 
-| | oscillator | ROM clock | ROM played |
+| | ideal astable | ROM clock used | ROM played |
 |---|---|---|---|
-| Hi-hat | 76.06 kHz | 38.03 kHz | closed 215 ms, open 646 ms |
-| Crash / ride, TUNE 0 / 0.5 / 1 | 57.88 / 80.49 / 134.16 kHz | 28.9 / 40.2 / 67.1 kHz | 1.13 / 0.81 / 0.49 s |
+| Hi-hat | 76.06 kHz | 30.54 kHz | closed 268 ms, open 805 ms |
+| Crash / ride, TUNE 0 / 0.5 / 1 | 57.88 / 80.49 / 134.16 kHz | 23.2 / 32.3 / 53.9 kHz | 1.41 / 1.01 / 0.61 s |
 
-  p.5 says "about 60 kHz" for the hi-hat oscillator; 1/(2.2·R492·C160) gives 80.6 kHz.
+  The ideal astable runs fast: p.5 says "about 60 kHz" for the hi-hat oscillator, and the hi-hat ROM read rate measured on recordings of a real 909 is 30 540 Hz (eh2k/squares-and-circles, `app/DRUMKITS/TR-909/README.md`). The hi-hat clock is set to that measurement, and the cymbal clocks are slowed by the same ratio (0.803), since all three use the same 4011UB astable. One measurement for the cymbals gives ~34 450 Hz at an unknown TUNE position, consistent with TUNE a little above centre.
 
 ## Address counters and ROM wiring (1)
 HN61256P pinout (Hitachi IC Memories Data Book 1985, p.226): A0–A14 = pins 10, 9, 8, 7, 6, 5, 4, 3, 25, 24, 21, 20, 23, 2, 27; CS 26, CE 22; D0–D5 = 11, 12, 13, 15, 16, 17. Counter bit k (c0 = first stage) drives:
@@ -93,7 +93,7 @@ ROM clocks: Rust's astable integration is within 0.05 % of `rom_clock.cir`.
 Not included and never downloaded. Put your own 32 KiB dumps, read in chip address order, at `~/.tr909/roms/{hihat,crash,ride}.bin` (or set `TR909_ROMS`). Without them each voice plays a **stand-in that is not the 909 sound**: six detuned square waves mixed with the NOISE net through two one-pole high-passes, clocked at the voice's ROM clock and written to the DAC as 6-bit codes.
 
 ## Still uncertain
-- 4011UB threshold, drive and delays move the clock: p.5 says about 60 kHz for the hi-hat oscillator, the model gives 76 kHz. Lemus fits its gate drive to real units.
+- 4011UB threshold, drive and delays move the clock: the ideal model gives 76 kHz where p.5 says about 60 kHz. The clocks are calibrated on one measured read rate rather than on a gate model; the same ratio for the cymbal astables is an assumption.
 - Polarity of Q84's and Q85's arrows is not legible; 2SA798 is a PNP pair by its JIS prefix, and only that reading gives a working loop with the +5 V reference.
 - The data-bit weights rest on the RM0621 row order (confirmed on the accent DACs, not on the ROM DACs themselves).
 - βR of the VCA transistor, and the M5218's gain-bandwidth, scale the whole voice level.

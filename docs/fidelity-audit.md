@@ -17,7 +17,7 @@ Primary source: the 400 dpi scan of the service notes (synthxl.com copy). Board 
 | Low / mid / high tom | pitch within 0.3 %, RMS within 6 %; accented noise burst 1.6× high at 2–4 ms | R120 printed 47K, 4.7k used (p.9 confirms); C95/C97 swap still open | match: decay span and LT/MT/HT relative levels |
 | Rim shot | resonances within 0.6 %, RMS 9 % low at 10–20 ms | output taken at IC50a (drawing routes IC50b; p.9 supports IC50a) | plausible: clipped cycles line up |
 | Hand clap | tooth onsets within 0.25 ms, RMS within 2 % | R221 modelled in series (drawing shorts it, contradicting p.9); TM set to 0.275 | **teeth uneven (13.0/12.6/6.1 ms) vs evenly spaced in the drawing**: C65 printed 0.47µ, ~0.39µ would fit |
-| Hi-hat, crash, ride | ROM clocks within 0.05 %, envelopes within 1–3 % | **no ROM dumps: a stand-in source feeds the real DAC/envelope/VCA chain**; clock 76 kHz vs p.5's "about 60 kHz"; ROM DAC bit weights inferred | OH and crash decay match; ride decay differs (attributed to the missing ROM) |
+| Hi-hat, crash, ride | envelopes within 1–3 % | **no ROM dumps: a stand-in source feeds the real DAC/envelope/VCA chain**; ROM clocks calibrated to the measured 30.54 kHz hi-hat read rate (the ideal astable gives 38 kHz), cymbals by the same ratio; ROM DAC bit weights inferred | OH and crash decay match; ride decay differs (attributed to the missing ROM) |
 | Noise (shared) | n/a | 31-stage LFSR, taps 13/31, ~300 kHz clock (Electric Druid) | n/a |
 | Accent (all voices) | n/a | the CPU firmware picks the DAC codes: normal step code 10, accented 14..24 by TOTAL ACCENT | fitted: code 19 at centre gives accented/plain ratios 2.5/2.4/2.2/1.7 (BD/SD/LT/CH) vs drawn 2.6/2.2/2.0/1.8 |
 

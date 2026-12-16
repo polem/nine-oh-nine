@@ -5,7 +5,7 @@
 * The ROM, counters and latch are behavioural: a test tone quantised to the 6-bit DAC, one code per
 * ROM clock (fclk, TUNE 0.5 in rom_clock.cir), 32768 samples; RA11/RA13 see counter bits 9-14.
 
-.param fclk=40245   ; ROM clock at TUNE 0.5 (rom_clock.cir)
+.param fclk=32319   ; ROM clock at TUNE 0.5: rom_clock.cir 40245 scaled by the measured hi-hat ratio
 .param ftone=3000   ; test tone stored in the "ROM"
 .param renv=270k    ; R432 (crash) or R439 (ride)
 .param vacc=5       ; accent DAC open-circuit voltage (5 V * code / 63), behind 2.54k
@@ -89,7 +89,7 @@ RVR24 vg65 out {50k*level+1}
 X65 0 vg65 out vp vn opamp
 
 .options method=gear reltol=1e-4
-.tran 5u 1250m 0 5u
+.tran 5u 1360m 0 5u
 
 .control
 run
@@ -99,7 +99,7 @@ meas tran a3 rms v(out) from=250m to=400m
 meas tran a4 rms v(out) from=400m to=700m
 meas tran a5 rms v(out) from=700m to=1000m
 meas tran a6 rms v(out) from=1000m to=1100m
-meas tran a7 rms v(out) from=1150m to=1250m
+meas tran a7 rms v(out) from=1251m to=1351m
 alterparam renv=470k
 reset
 run

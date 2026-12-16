@@ -143,10 +143,19 @@ fn astable_hz(timing_ohms: f64, input_ohms: f64, farads: f64) -> f64 {
     10.0 / (rises[12] - rises[2])
 }
 
+/// Hi-hat ROM read rate measured on recordings of a 909 (eh2k/squares-and-circles, TR-909 kit notes),
+/// in line with p.5's "about 60 kHz" oscillator. The ideal-threshold astable gives ~38 kHz: real 4011UB
+/// thresholds and delays slow every ROM clock by the same ratio, so the cymbal clocks take it too.
+const MEASURED_HIHAT_ROM_HZ: f64 = 30_540.0;
+
+fn gate_correction() -> f64 {
+    static RATIO: OnceLock<f64> = OnceLock::new();
+    *RATIO.get_or_init(|| MEASURED_HIHAT_ROM_HZ / (astable_hz(R492, R493, C160) / 2.0))
+}
+
 /// IC72c/d, halved by IC73b.
 fn hihat_rom_hz() -> f64 {
-    static HZ: OnceLock<f64> = OnceLock::new();
-    *HZ.get_or_init(|| astable_hz(R492, R493, C160) / 2.0)
+    MEASURED_HIHAT_ROM_HZ
 }
 
 const TUNE_POINTS: usize = 11;
@@ -157,7 +166,7 @@ fn cymbal_rom_hz(tune: f64) -> f64 {
     let periods = PERIODS.get_or_init(|| {
         std::array::from_fn(|i| {
             let vr = TUNE_OHMS * (1.0 - i as f64 / (TUNE_POINTS - 1) as f64);
-            2.0 / astable_hz(CYMBAL_TIMING_OHMS + vr, CYMBAL_INPUT_OHMS, CYMBAL_FARADS)
+            2.0 / (gate_correction() * astable_hz(CYMBAL_TIMING_OHMS + vr, CYMBAL_INPUT_OHMS, CYMBAL_FARADS))
         })
     });
     let x = tune.clamp(0.0, 1.0) * (TUNE_POINTS - 1) as f64;
@@ -563,13 +572,15 @@ mod tests {
 
     /// `spice/rom_clock.cir`: hi-hat 76.06 kHz; crash / ride 57.88, 80.49, 134.16 kHz at TUNE 0, 0.5, 1.
     #[test]
-    fn rom_clocks_follow_the_reference_astables() {
+    fn rom_clocks_follow_the_reference_astables_slowed_to_the_measured_rate() {
         let close = |actual: f64, expected: f64| (actual / expected - 1.0).abs() < 0.002;
+        let slow = 30_540.0 / (76.06e3 / 2.0);
 
-        assert!(close(2.0 * hihat_rom_hz(), 76.06e3), "{}", 2.0 * hihat_rom_hz());
-        assert!(close(2.0 * cymbal_rom_hz(0.0), 57.88e3), "{}", 2.0 * cymbal_rom_hz(0.0));
-        assert!(close(2.0 * cymbal_rom_hz(0.5), 80.49e3), "{}", 2.0 * cymbal_rom_hz(0.5));
-        assert!(close(2.0 * cymbal_rom_hz(1.0), 134.16e3), "{}", 2.0 * cymbal_rom_hz(1.0));
+        assert!(close(astable_hz(R492, R493, C160), 76.06e3));
+        assert_eq!(hihat_rom_hz(), 30_540.0);
+        assert!(close(2.0 * cymbal_rom_hz(0.0), slow * 57.88e3), "{}", 2.0 * cymbal_rom_hz(0.0));
+        assert!(close(2.0 * cymbal_rom_hz(0.5), slow * 80.49e3), "{}", 2.0 * cymbal_rom_hz(0.5));
+        assert!(close(2.0 * cymbal_rom_hz(1.0), slow * 134.16e3), "{}", 2.0 * cymbal_rom_hz(1.0));
     }
 
     #[test]

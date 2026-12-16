@@ -26,10 +26,10 @@ fn write(rom: &mut [u8], counter: usize, wiring: &[u8; 15], code: u8) {
 fn hihat_rom() -> Vec<u8> {
     let mut rom = vec![0; 32 * 1024];
     for n in 0..0x6000 {
-        write(&mut rom, n, &HIHAT_CRASH_ADDRESS, tone_code(n, 38_030.0));
+        write(&mut rom, n, &HIHAT_CRASH_ADDRESS, tone_code(n, 30_540.0));
     }
     for n in 0..0x2000 {
-        write(&mut rom, n | 0x6000, &HIHAT_CRASH_ADDRESS, tone_code(n, 38_030.0));
+        write(&mut rom, n | 0x6000, &HIHAT_CRASH_ADDRESS, tone_code(n, 30_540.0));
     }
     rom
 }
@@ -37,7 +37,7 @@ fn hihat_rom() -> Vec<u8> {
 fn cymbal_rom(wiring: &[u8; 15]) -> Vec<u8> {
     let mut rom = vec![0; 32 * 1024];
     for n in 0..0x8000 {
-        write(&mut rom, n, wiring, tone_code(n, 40_245.0));
+        write(&mut rom, n, wiring, tone_code(n, 32_319.0));
     }
     rom
 }
@@ -57,7 +57,7 @@ fn assert_close(actual: f64, expected: f64, tolerance: f64) {
 }
 
 /// CH DECAY 0.5: C135 recharges through (R451 + VR21) ∥ (R452 + VR23), τ ≈ 46 ms; playback stops
-/// after 0x2000 clocks (215 ms) and RUN mutes the VCA.
+/// after 0x2000 clocks (268 ms) and RUN mutes the VCA.
 #[test]
 fn closed_hihat_decays_and_stops_like_the_reference() {
     let hit = render(&mut HiHat::new(SR, Some(hihat_rom())), 0, 5.0, 0.3);
@@ -68,7 +68,7 @@ fn closed_hihat_decays_and_stops_like_the_reference() {
     assert_close(rms(&hit, 29.0, 59.0), CLOSED[3], 0.03);
     assert_close(rms(&hit, 59.0, 119.0), CLOSED[4], 0.04);
     assert_close(rms(&hit, 119.0, 219.0), CLOSED[5], 0.05);
-    assert!(rms(&hit, 239.0, 299.0) < 1e-3);
+    assert!(rms(&hit, 280.0, 299.0) < 1e-3);
 }
 
 /// OH DECAY 0.5: C135 recharges through R452 + VR23 alone, τ ≈ 0.19 s.
@@ -92,10 +92,10 @@ fn hihat_accent_sets_the_gain_like_the_reference() {
 }
 
 /// RA11 falls one step every 512 ROM clocks: the envelope is linear and reaches zero at the end
-/// (814 ms). What is left after it is the VCA's base-current offset leaving through C132.
+/// (1014 ms). What is left after it is the VCA's base-current offset leaving through C132.
 #[test]
 fn crash_envelope_follows_the_reference() {
-    let hit = render(&mut Cymbal::new(SR, Some(cymbal_rom(&HIHAT_CRASH_ADDRESS)), CRASH_STAND_IN), 0, 5.0, 1.05);
+    let hit = render(&mut Cymbal::new(SR, Some(cymbal_rom(&HIHAT_CRASH_ADDRESS)), CRASH_STAND_IN), 0, 5.0, 1.2);
 
     assert_close(rms(&hit, 0.5, 5.0), CRASH[0], 0.03);
     assert_close(rms(&hit, 5.0, 49.0), CRASH[1], 0.03);
@@ -103,7 +103,7 @@ fn crash_envelope_follows_the_reference() {
     assert_close(rms(&hit, 199.0, 499.0), CRASH[3], 0.03);
     assert_close(rms(&hit, 499.0, 799.0), CRASH[4], 0.03);
     assert_close(rms(&hit, 799.0, 899.0), CRASH[5], 0.05);
-    assert_close(rms(&hit, 949.0, 1049.0), CRASH[6], 0.05);
+    assert_close(rms(&hit, 1050.0, 1150.0), CRASH[6], 0.05);
 }
 
 /// The ride's envelope current is 470k- rather than 270k-limited, and its ROM wiring differs.
@@ -124,16 +124,16 @@ fn crash_accent_sets_the_gain_like_the_reference() {
     assert_close(rms(&hit, 49.0, 199.0), HALF_ACCENT_CRASH[1], 0.04);
 }
 
-// ngspice RMS in volts, LEVEL 0.5, ROM clocks 38.03 kHz (hi-hat) and 40.245 kHz (cymbals, TUNE 0.5).
+// ngspice RMS in volts, LEVEL 0.5, ROM clocks 30.54 kHz (hi-hat) and 32.319 kHz (cymbals, TUNE 0.5).
 /// Closed, accent 5 V: 0.5–2, 2–9, 9–29, 29–59, 59–119, 119–219 ms.
-const CLOSED: [f64; 6] = [3.6638, 3.40249, 2.5552, 1.45184, 0.541068, 0.0968507];
+const CLOSED: [f64; 6] = [3.64954, 3.38149, 2.54296, 1.444, 0.53861, 0.0965718];
 /// Open, accent 5 V: same windows, then 239–299 ms.
-const OPEN: [f64; 7] = [3.66086, 3.56076, 3.19995, 2.6107, 1.79913, 0.908593, 0.337431];
+const OPEN: [f64; 7] = [3.63996, 3.54438, 3.18319, 2.59585, 1.79027, 0.904212, 0.336145];
 /// Closed, accent 2.5 V: 0.5–2 and 9–29 ms.
-const HALF_ACCENT_CLOSED: [f64; 2] = [0.699516, 0.459158];
-/// Crash, accent 5 V: 0.5–5, 5–49, 49–199, 199–499, 499–799, 799–899, 949–1049 ms.
-const CRASH: [f64; 7] = [3.17861, 3.10962, 2.77177, 1.96797, 0.807905, 0.0342865, 0.0167471];
+const HALF_ACCENT_CLOSED: [f64; 2] = [0.695722, 0.457439];
+/// Crash, accent 5 V: 0.5–5, 5–49, 49–199, 199–499, 499–799, 799–899, 1050–1150 ms.
+const CRASH: [f64; 7] = [3.16695, 3.11302, 2.8396, 2.20512, 1.28443, 0.582744, 0.020596];
 /// Ride, accent 5 V: same windows.
-const RIDE: [f64; 6] = [1.9671, 1.91815, 1.69903, 1.18633, 0.475261, 0.0133039];
+const RIDE: [f64; 6] = [1.96027, 1.91954, 1.74419, 1.33638, 0.762309, 0.339632];
 /// Crash, accent 2.5 V: 0.5–5 and 49–199 ms.
-const HALF_ACCENT_CRASH: [f64; 2] = [0.277373, 0.236503];
+const HALF_ACCENT_CRASH: [f64; 2] = [0.276476, 0.243558];
