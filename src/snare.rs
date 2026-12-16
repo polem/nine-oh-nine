@@ -123,6 +123,9 @@ pub struct Snare {
     accent: f64,
     trig_left: u32,
     c66: f64,
+    c66_decay: (f64, f64),
+    /// C78's per-sample charge fraction through R294.
+    c78_step: f64,
     vcos: [Vco; 2],
     env3: f64,
     m50: f64,
@@ -133,8 +136,10 @@ pub struct Snare {
     q41_back_on: f64,
     /// Q42's base return: the R256 / C68 / D61 node.
     x68: f64,
-    shaper1: f64,
-    shaper2: f64,
+    /// Q42's last Vbe and collector current, the next solve's starting point.
+    q42_guess: (f64, f64),
+    shaper1: Shaper,
+    shaper2: Shaper,
     q50: Vca,
     q51: Vca,
     q47: Vca,
@@ -161,6 +166,8 @@ impl Snare {
             accent: 0.0,
             trig_left: 0,
             c66: tune_source(tune).0,
+            c66_decay: Self::c66_decay(tune, h),
+            c78_step: 1.0 - (-h / (R294 * C78)).exp(),
             vcos: [Vco::new(C69, R258), Vco::new(C71, R267)],
             env3: 0.0,
             m50: 0.0,
@@ -170,8 +177,9 @@ impl Snare {
             env5: 0.0,
             q41_back_on: 0.0,
             x68: 0.0,
-            shaper1: 0.0,
-            shaper2: 0.0,
+            q42_guess: (VBE, 0.0),
+            shaper1: Shaper::default(),
+            shaper2: Shaper::default(),
             q50: Vca::new(BR_2SC2603),
             q51: Vca::new(BR_2SC2603),
             q47: Vca::new(BR_2SD1469),
@@ -236,10 +244,10 @@ impl Snare {
         self.env3 -= h * (self.env3 - self.m50) / (R291 * C83);
         self.env2 -= h * (self.env2 - self.m51) / (R295 * C82);
 
-        self.shaper1 = solve_shaper(self.vcos[0].triangle, self.shaper1, R283, R288 + R289);
-        self.shaper2 = solve_shaper(self.vcos[1].triangle, self.shaper2, R305, R304 + R303);
-        self.q50.solve(self.m50, R290, self.shaper1 * R289 / (R288 + R289), parallel(R288, R289));
-        self.q51.solve(self.m51, R293, self.shaper2 * R303 / (R304 + R303), parallel(R304, R303));
+        let shaper1 = self.shaper1.solve(self.vcos[0].triangle, R283, R288 + R289);
+        let shaper2 = self.shaper2.solve(self.vcos[1].triangle, R305, R304 + R303);
+        self.q50.solve(self.m50, R290, shaper1 * R289 / (R288 + R289), parallel(R288, R289));
+        self.q51.solve(self.m51, R293, shaper2 * R303 / (R304 + R303), parallel(R304, R303));
 
         self.filters.step([noise]);
         let (low_pass, high_pass, c80) = filter_outputs(&self.filters.state);
@@ -265,7 +273,7 @@ impl Snare {
         let snappy_out = (-(VR9 * self.snappy + 1.0) * (self.q47.emitter_current + self.q48.emitter_current))
             .clamp(-OPAMP_SAT, OPAMP_SAT);
         let c78_current = (snappy_out - self.c78) / R294;
-        self.c78 += (snappy_out - self.c78) * (1.0 - (-h / (R294 * C78)).exp());
+        self.c78 += (snappy_out - self.c78) * self.c78_step;
         (-(VR8 * self.level + 100.0) * (self.q50.emitter_current + self.q51.emitter_current + c78_current))
             .clamp(-OPAMP_SAT, OPAMP_SAT)
     }
@@ -276,9 +284,9 @@ impl Snare {
     fn advance_env4(&mut self, triggered: bool, acc: f64) {
         let h = self.h;
         if triggered {
-            self.x68 = VCE_SAT + diode_volts(q42(acc, VCE_SAT + DIODE_DROP, self.env4).0);
+            self.x68 = VCE_SAT + diode_volts(q42(acc, VCE_SAT + DIODE_DROP, self.env4, &mut self.q42_guess).0);
         }
-        let (base_current, collector_current) = q42(acc, self.x68, self.env4);
+        let (base_current, collector_current) = q42(acc, self.x68, self.env4, &mut self.q42_guess);
         if !triggered {
             self.x68 += h * base_current / C68;
         }
@@ -291,13 +299,19 @@ impl Snare {
     fn advance_rail(&mut self, triggered: bool) {
         let (w, rw) = tune_source(self.tune);
         let g_rest = 1.0 / (R248 + R249 + rw);
-        let (target, g) = if triggered {
+        let (target, decay) = if triggered {
             let g_bus = 1.0 / R247;
-            (((BUS_VOLTS - DIODE_DROP) * g_bus + w * g_rest) / (g_bus + g_rest), g_bus + g_rest)
+            (((BUS_VOLTS - DIODE_DROP) * g_bus + w * g_rest) / (g_bus + g_rest), self.c66_decay.1)
         } else {
-            (w, g_rest)
+            (w, self.c66_decay.0)
         };
-        self.c66 = target + (self.c66 - target) * (-self.h * g / C66).exp();
+        self.c66 = target + (self.c66 - target) * decay;
+    }
+
+    /// C66's per-sample decay at rest and during TRIG, for the current TUNE.
+    fn c66_decay(tune: f64, h: f64) -> (f64, f64) {
+        let g_rest = 1.0 / (R248 + R249 + tune_source(tune).1);
+        ((-h * g_rest / C66).exp(), (-h * (g_rest + 1.0 / R247) / C66).exp())
     }
 }
 
@@ -309,7 +323,10 @@ impl Voice for Snare {
     /// Panel order: TUNE, LEVEL, TONE, SNAPPY.
     fn set_knob(&mut self, knob: usize, position: f64) {
         match knob {
-            0 => self.tune = position,
+            0 => {
+                self.tune = position;
+                self.c66_decay = Self::c66_decay(position, self.h);
+            }
             1 => self.level = position,
             2 => self.tone = position,
             3 => self.snappy = position,
@@ -443,6 +460,8 @@ struct Vca {
     reverse_beta: f64,
     base: f64,
     collector: f64,
+    /// Last sample's base and collector changes, to extrapolate the next solve's starting point.
+    trend: (f64, f64),
     base_current: f64,
     /// Into the virtual ground; it carries the base current too.
     emitter_current: f64,
@@ -450,39 +469,47 @@ struct Vca {
 
 impl Vca {
     fn new(reverse_beta: f64) -> Self {
-        Self { reverse_beta, base: 0.0, collector: 0.0, base_current: 0.0, emitter_current: 0.0 }
+        Self { reverse_beta, base: 0.0, collector: 0.0, trend: (0.0, 0.0), base_current: 0.0, emitter_current: 0.0 }
     }
 
     fn solve(&mut self, envelope: f64, base_resistor: f64, source: f64, source_resistance: f64) {
-        let br = self.reverse_beta;
-        let (mut vb, mut vc) = (self.base.min(1.0), self.collector);
+        const INV_VT: f64 = 1.0 / VT;
+        const INV_BF: f64 = 1.0 / BJT_BF;
+        let inv_br = 1.0 / self.reverse_beta;
+        let (gb, gs) = (1.0 / base_resistor, 1.0 / source_resistance);
+        let (mut vb, mut vc) = ((self.base + self.trend.0).min(1.0), self.collector + self.trend.1);
         let (mut forward, mut reverse) = (0.0, 0.0);
         for _ in 0..40 {
-            forward = BJT_IS * ((vb / VT).exp() - 1.0);
-            reverse = BJT_IS * (((vb - vc) / VT).exp() - 1.0);
-            let ib = forward / BJT_BF + reverse / br;
-            let ic = forward - reverse * (1.0 + 1.0 / br);
-            let f1 = (envelope - vb) / base_resistor - ib;
-            let f2 = (source - vc) / source_resistance - ic;
-            let a = (forward + BJT_IS) / VT;
-            let r = (reverse + BJT_IS) / VT;
-            let j11 = -1.0 / base_resistor - a / BJT_BF - r / br;
-            let j12 = r / br;
-            let j21 = r * (1.0 + 1.0 / br) - a;
-            let j22 = -1.0 / source_resistance - r * (1.0 + 1.0 / br);
-            let det = j11 * j22 - j12 * j21;
-            let db = ((-f1 * j22 + f2 * j12) / det).clamp(-0.05, 0.05);
-            let dc = ((-f2 * j11 + f1 * j21) / det).clamp(-0.05, 0.05);
+            forward = BJT_IS * ((vb * INV_VT).exp() - 1.0);
+            reverse = BJT_IS * (((vb - vc) * INV_VT).exp() - 1.0);
+            let ib = forward * INV_BF + reverse * inv_br;
+            let ic = forward - reverse * (1.0 + inv_br);
+            let f1 = (envelope - vb) * gb - ib;
+            let f2 = (source - vc) * gs - ic;
+            let a = (forward + BJT_IS) * INV_VT;
+            let r = (reverse + BJT_IS) * INV_VT;
+            let j11 = -gb - a * INV_BF - r * inv_br;
+            let j12 = r * inv_br;
+            let j21 = r * (1.0 + inv_br) - a;
+            let j22 = -gs - r * (1.0 + inv_br);
+            let inv_det = 1.0 / (j11 * j22 - j12 * j21);
+            let db = ((-f1 * j22 + f2 * j12) * inv_det).clamp(-0.05, 0.05);
+            let dc = ((-f2 * j11 + f1 * j21) * inv_det).clamp(-0.05, 0.05);
             vb += db;
             vc += dc;
-            if db.abs().max(dc.abs()) < 1e-10 {
+            // Newton's remaining error is ~step^2 / VT: below 1e-5 V, a linear update of the
+            // currents finishes the solve without another pair of exponentials.
+            if db.abs().max(dc.abs()) < 1e-5 {
+                forward += a * db;
+                reverse += r * (db - dc);
                 break;
             }
         }
+        self.trend = (vb - self.base, vc - self.collector);
         self.base = vb;
         self.collector = vc;
-        self.base_current = forward / BJT_BF + reverse / br;
-        self.emitter_current = forward * (1.0 + 1.0 / BJT_BF) - reverse;
+        self.base_current = forward * INV_BF + reverse * inv_br;
+        self.emitter_current = forward * (1.0 + INV_BF) - reverse;
     }
 }
 
@@ -494,30 +521,57 @@ fn diode_volts(current: f64) -> f64 {
 /// Q42 (Ebers-Moll, emitter on `acc`, base through R256 to `x68`, collector one D60 drop above
 /// `env4`): base and collector current. It leaves saturation gradually as C68 charges, and long after
 /// TRIG still trickles microamps into C67, comparable to TONE's discharge.
-fn q42(acc: f64, x68: f64, env4: f64) -> (f64, f64) {
-    let (mut vbe, mut collector) = (VBE, 0.0);
+fn q42(acc: f64, x68: f64, env4: f64, guess: &mut (f64, f64)) -> (f64, f64) {
+    let (mut vbe, mut collector) = *guess;
+    let mut exp_vbe = (vbe / VT).exp();
     for _ in 0..40 {
         let vce = (acc - env4 - diode_volts(collector)).max(0.0);
         let reverse = (-vce / VT).exp();
-        let base_share = BJT_IS * (vbe / VT).exp() * (1.0 / PNP_BF + reverse / PNP_BR);
+        let base_share = BJT_IS * exp_vbe * (1.0 / PNP_BF + reverse / PNP_BR);
         let f = (acc - x68 - vbe) / R256 - base_share;
-        vbe += (f / (1.0 / R256 + base_share / VT)).clamp(-0.05, 0.05);
-        let forward = BJT_IS * (vbe / VT).exp();
-        collector = 0.5 * (collector + (forward * (1.0 - reverse * (1.0 + 1.0 / PNP_BR))).max(0.0));
+        let step = (f / (1.0 / R256 + base_share / VT)).clamp(-0.05, 0.05);
+        vbe += step;
+        exp_vbe = (vbe / VT).exp();
+        let target = (BJT_IS * exp_vbe * (1.0 - reverse * (1.0 + 1.0 / PNP_BR))).max(0.0);
+        // Out of saturation the collector no longer feeds back through Vce; in it, damp the loop.
+        let next = if reverse < 1e-6 { target } else { 0.5 * (collector + target) };
+        let settled = step.abs() < 1e-6 && (reverse < 1e-6 || (next - collector).abs() <= 1e-6 * next + 1e-15);
+        collector = next;
+        if settled {
+            break;
+        }
     }
+    *guess = (vbe, collector);
     ((acc - x68 - vbe) / R256, collector)
 }
 
-/// `series` into an antiparallel 1SS133 pair (D65/D66, D69/D70), loaded by `load`.
+/// `series` into an antiparallel 1SS133 pair (D65/D66, D69/D70), loaded by `load`. The solve starts
+/// from the last voltage extrapolated by its last change.
+#[derive(Default)]
+struct Shaper {
+    volts: f64,
+    trend: f64,
+}
+
+impl Shaper {
+    fn solve(&mut self, triangle: f64, series: f64, load: f64) -> f64 {
+        let v = solve_shaper(triangle, self.volts + self.trend, series, load);
+        self.trend = v - self.volts;
+        self.volts = v;
+        v
+    }
+}
+
 fn solve_shaper(triangle: f64, guess: f64, series: f64, load: f64) -> f64 {
     let mut v = guess;
     for _ in 0..30 {
-        let x = v / DIODE_NVT;
-        let f = (triangle - v) / series - 2.0 * DIODE_IS * x.sinh() - v / load;
-        let slope = 1.0 / series + 2.0 * DIODE_IS * x.cosh() / DIODE_NVT + 1.0 / load;
+        let e = (v / DIODE_NVT).exp();
+        let (sinh, cosh) = (0.5 * (e - 1.0 / e), 0.5 * (e + 1.0 / e));
+        let f = (triangle - v) / series - 2.0 * DIODE_IS * sinh - v / load;
+        let slope = 1.0 / series + 2.0 * DIODE_IS * cosh / DIODE_NVT + 1.0 / load;
         let step = (f / slope).clamp(-0.1, 0.1);
         v += step;
-        if step.abs() < 1e-10 {
+        if step.abs() < 1e-6 {
             break;
         }
     }
