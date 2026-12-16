@@ -5,10 +5,10 @@ CLAP, VST3 and AUv2 instrument of the whole machine (`plugin/`).
 ## Build
 
 ```
-PLUGIN_DEPS=<dir> cargo xtask bundle [--install]
+cargo xtask bundle [--install]
 ```
 
-`<dir>` holds clones of `free-audio/clap-wrapper`, `free-audio/clap` and `apple/AudioUnitSDK` at tag
+`PLUGIN_DEPS` (default `~/.tr909/plugin-deps`) holds clones of `free-audio/clap-wrapper`, `free-audio/clap` and `apple/AudioUnitSDK` at tag
 `AudioUnitSDK-1.1.0` (newer tags need C++23 and break clap-wrapper's build). Bundles land in `target/bundled`;
 `--install` copies them to `~/Library/Audio/Plug-Ins/{CLAP,VST3,Components}` and restarts
 `AudioComponentRegistrar`. The `.component` is clap-wrapper's AUv2 shell with the `.clap` embedded.

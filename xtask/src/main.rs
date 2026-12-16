@@ -28,8 +28,13 @@ fn main() -> Result<()> {
 }
 
 fn build_component(root: &Path, bundled: &Path) -> Result<()> {
-    let deps = std::env::var("PLUGIN_DEPS")
-        .context("set PLUGIN_DEPS to a folder holding clones of clap-wrapper, clap and AudioUnitSDK")?;
+    let deps = match std::env::var("PLUGIN_DEPS") {
+        Ok(deps) => deps,
+        Err(_) => format!(
+            "{}/.tr909/plugin-deps",
+            std::env::var("HOME").context("HOME is not set")?
+        ),
+    };
     let build = root.join("target/au");
     let clap = bundled.join(format!("{NAME}.clap"));
     run(Command::new("cmake")
