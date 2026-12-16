@@ -111,3 +111,36 @@ into the attack VCA.
 
 The factory oscillogram on page 9 ("with accent", MULTI OUT, knobs centred) shows the same: a negative spike
 ahead of the body, and the body roughly 3× its "w/o accent" level.
+
+## Rest pitch and the glide against a real unit
+A real 909 recording, fitted at TUNE ≈ 0.71 / DECAY ≈ 0.70 / code 10, glides 133 → 100 → 72 → 60 → 55 → 51 → 49 Hz
+at 10/20/40/60/90/130/180 ms (dominant partial of an averaged hit). ngspice gives 123 / 89 / 59 / 56.4 / 55.7 /
+55.7 / 55.7 Hz by zero crossings, and Rust 126 / 91 / 61 / 57.3 / 56.0 / 55.9 / 55.9 Hz.
+
+- **The early sweep depends on the estimator.** Read as a spectral peak (60 Hz high-pass, Hann window), the ngspice
+  hit gives:
+  - 40 ms window: 152 / 118 / 75 / 60 / 56 / 55.5 / 55.7 Hz.
+  - 80 ms window: 103 / 88 / 73 / 62 / 56 / 55.7 / 55.7 Hz.
+  Only 40–90 ms is stable across estimators, and it agrees with the recording there. The 10–20 ms points can't be
+  compared without the recording's analysis window.
+- **The floor is a real gap.** As drawn, the rest pitch does not depend on TUNE:
+  f = (15 V · R28/R27) / (4 · R59 · C14 · V_sat · R50/(R49 + R50)). With the printed values it is 55.6 Hz, and the
+  recording (49 Hz at 180 ms) and published units (49.35, 52.3–52.7 Hz) all sit below it. Lemus's printed-value
+  model is +5.2 Hz high too, closed by fitting C14 and R27.
+- **The late fall is a real gap.** The real pitch keeps falling over 90–180 ms (55 → 51 → 49 Hz). The model is flat
+  from 90 ms with every estimator.
+  - ENV3 is at 0.04 V by then: its time constant at TUNE 0.71 is C9 · ((R57 + VR2) ‖ R26) ≈ 14 ms, and 29 ms at
+    full VR2.
+  - Nothing in the drawn ENV3 / IC12 / IC13 path has the longer time constant the fall needs.
+- **No misread found.** Re-read on the 400 dpi scan:
+  - D7, R21 2.2k, C9 0.33 µ (tantalum, circled T), R57 22k, VR2 100k(A) as a rheostat (wiper tied to its top end).
+  - R26 330k, R27 1.5M to +15 V, R28 150k, R25 100k.
+  - IC12b with R29/R30/R31 100k and Q10.
+  - R59 47k, C14 0.033 µ, Q11/R51, R48/D12, and R49 100k / R50 47k on IC13b's + input, with the ramp on its − input.
+  The T1/T2/T3 waveforms under the BD belong to the next voice (F1–F3), not the BD.
+- **Checked in ngspice, not adopted:**
+  - 3 % dielectric absorption on C9 (two R-C branches, τ 100 ms and 1 s) moves no pitch point by more than 0.3 Hz.
+    C9 sits near its peak for only a few ms, so the branches barely charge.
+  - A ±14.2 V comparator swing instead of ±13.5 V lowers the floor by 5 % (52.9 Hz) but 10/20/40 ms by 10/10/7 %.
+    That moves the sweep more than the floor, which is the wrong shape. It is also an op-amp parameter, not a
+    schematic fact.
