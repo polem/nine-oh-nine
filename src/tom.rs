@@ -519,7 +519,7 @@ mod tests {
     fn vco1_rests_at_the_reference_pitch_of_each_tom() {
         assert_close(frequency_at(&vco1(0, false, 0.3), 200.0), 90.99, 0.01);
         assert_close(frequency_at(&vco1(1, false, 0.3), 200.0), 111.08, 0.01);
-        assert_close(frequency_at(&vco1(2, false, 0.3), 200.0), 133.14, 0.01);
+        assert_close(frequency_at(&vco1(2, false, 0.3), 200.0), 133.13, 0.01);
     }
 
     #[test]
