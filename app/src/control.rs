@@ -1,6 +1,6 @@
 //! Line commands read from the named pipe at $TR909_CONTROL, so a script can play the machine live:
 //! `row BD x...x...x...x...`, `accents ..x...x...x...x.`, `knob <section> <knob> <0..1>`,
-//! `tempo <bpm>`, `total <0..1>`, `volume <0..1>`, `hit <track>`.
+//! `tempo <bpm>`, `total <0..1>`, `volume <0..1>`, `hit <track>`, `start`, `stop`.
 
 use std::fs::File;
 use std::io::{BufRead, BufReader};
@@ -47,6 +47,8 @@ fn apply(shared: &Shared, line: &str) -> Result<(), String> {
         ["tempo", _] => shared.set_tempo(number(1)?),
         ["total", _] => shared.set_total_accent(number(1)?),
         ["volume", _] => shared.set_volume(number(1)?),
+        ["start"] => shared.start(),
+        ["stop"] => shared.set_running(false),
         ["hit", track] => shared.hit(track_index(track)?, false),
         _ => return Err("unknown command".into()),
     }
