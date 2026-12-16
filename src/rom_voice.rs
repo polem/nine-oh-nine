@@ -1,26 +1,85 @@
-//! Hi-hat, crash and ride: 6-bit PCM from the HN61256P mask ROMs (p.5), clocked at about 30 kHz,
-//! through the RA9 resistor DAC and an anti-log VCA. No ROM data ships with this crate: the voices play
-//! user-supplied dumps, and without them a stand-in metallic synth that is not the 909 sound.
-//! Guessed values are listed in docs/rom-voices.md.
+//! Hi-hat, crash and ride, modelled block by block from the voicing-board schematic: 4011UB ROM clock,
+//! scrambled address counter, HN61256P ROM, 6-bit RM0621 DAC, anti-log converter, saturated-transistor
+//! VCA, reconstruction filters and LEVEL amplifier. References: `spice/rom_clock.cir`, `spice/hihat.cir`,
+//! `spice/cymbal.cir`; reads in `docs/rom-voices-reading.md`. No ROM data ships with this crate: without
+//! user dumps a stand-in synth, which is not the 909 sound, feeds the same DAC.
 
 use std::path::Path;
+use std::sync::OnceLock;
 
-use crate::voice::Voice;
+use crate::linear::{Matrix, Trapezoid};
+use crate::voice::{ACCENT_DAC_OHMS, Voice};
 
-/// IC72c/d oscillate at "about 60 kHz", divided by two by IC73.
-const ROM_CLOCK_HZ: f64 = 30e3;
+const VT: f64 = 0.025_85;
+const BJT_BF: f64 = 300.0;
+const BJT_BR: f64 = 6.0;
+/// 2SA1115 / 2SA798 as the netlists' PNP model.
+const PNP_BF: f64 = 250.0;
+const PNP_BR: f64 = 1.0;
+const PNP_VAF: f64 = 80.0;
+const VBE: f64 = 0.65;
+const LOGIC_VOLTS: f64 = 5.0;
+const TRIG_SECONDS: f64 = 2e-3;
 const ROM_SIZE: usize = 32 * 1024;
-/// HN61256P pins 11, 12, 13, 15, 16, 17 (D0-D5) go to latch IC68.
-const DATA_MASK: u8 = 0x3F;
-/// DAC full swing at the VCA output, chosen so LEVEL 0.5 peaks near the bass drum.
-const FULL_SWING_VOLTS: f64 = 5.0;
-/// Address table p.5: open hi-hat 0x0000-0x5FFF, closed hi-hat 0x6000-0x7FFF.
-const OPEN_RANGE: (usize, usize) = (0x0000, 0x6000);
-const CLOSED_RANGE: (usize, usize) = (0x6000, 0x8000);
-/// Decay capacitor value is not legible.
+
+// 4011UB astables at +5 V (gate figures as the snare's TC4069UB: 455 ohm outputs; 5 pF inputs)
+const GATE_OHMS: f64 = 455.0;
+const GATE_INPUT_FARADS: f64 = 5e-12;
+const CLAMP_IS: f64 = 1e-14;
+const R492: f64 = 12e3;
+const R493: f64 = 33e3;
+const C160: f64 = 470e-12;
+/// R443 / R441 6.8k in series with VR25 / VR27 10k(B); R442 / R440 10k (SN 392600 and up); C131 / C130.
+const CYMBAL_TIMING_OHMS: f64 = 6.8e3;
+const TUNE_OHMS: f64 = 10e3;
+const CYMBAL_INPUT_OHMS: f64 = 10e3;
+const CYMBAL_FARADS: f64 = 470e-12;
+
+/// Chip address bit driven by counter bit c0..c14 (p.11 pin numbers, HN61256 pinout).
+const HIHAT_CRASH_ADDRESS: [u8; 15] = [0, 1, 11, 10, 12, 9, 3, 4, 2, 5, 6, 8, 7, 14, 13];
+const RIDE_ADDRESS: [u8; 15] = [2, 11, 1, 0, 10, 3, 4, 12, 8, 13, 9, 6, 5, 7, 14];
+/// DAC weight of ROM data bits D0..D5, through the 4174 latch and the RM0621 rows.
+const DATA_WEIGHTS: [u8; 6] = [2, 8, 32, 16, 4, 1];
+/// RM0621, R = 5k: 5 V * code / 63 behind 5k / 1.96875.
+const DAC_OHMS: f64 = ACCENT_DAC_OHMS;
+const MID_CODE: f64 = 32.0;
+
+// DAC coupling and VCA (hi-hat C157, R482, Q85, R483; crash C127, R431, Q71, R425; ride C128, R438, Q69, R424)
+const C_COUPLING: f64 = 10e-6;
+const R_SHUNT: f64 = 22.0;
+const R_VCA_FEEDBACK: f64 = 47e3;
+/// M5218 macro-model of the netlists: 1 mA·tanh(20·vd) into 1 MΩ ∥ 1 nF (~3 MHz GBW, 1 V/µs).
+const OPAMP_AMPS: f64 = 1e-3;
+const OPAMP_GAIN: f64 = 20.0;
+const OPAMP_OHMS: f64 = 1e6;
+const OPAMP_FARADS: f64 = 1e-9;
+/// The transimpedance loop closes near 20 kHz.
+const VCA_SUBSTEPS: usize = 4;
+// Reconstruction filters: two Sallen-Key stages, 5.6k each, emitter-follower buffered
+const R_FILTER: f64 = 5.6e3;
+const FILTER_FARADS: [f64; 4] = [1200e-12, 1000e-12, 2700e-12, 390e-12];
+// LEVEL amplifier: R444 / R445 / R446 22k, VR22 / VR24 / VR26 50k(B)
+const R_LEVEL_INPUT: f64 = 22e3;
+const LEVEL_OHMS: f64 = 50e3;
+/// C134 from SN 415300 (10µ before); C132 / C133 10µ.
+const C134: f64 = 0.01e-6;
+const C_CYMBAL_OUTPUT: f64 = 10e-6;
+
+// Hi-hat envelope and anti-log converter
 const C135: f64 = 1e-6;
-/// The accent gate is not traced; this level gives unity VCA gain.
-const ACCENT_REFERENCE_VOLTS: f64 = 10.0;
+const R451: f64 = 10e3;
+const VR21: f64 = 100e3;
+const R452: f64 = 100e3;
+const VR23: f64 = 1e6;
+const R453: f64 = 220e3;
+/// Q73 saturated by Q72 through R449 22k (R450 10k across its base-emitter).
+const Q73_BASE_AMPS: f64 = (LOGIC_VOLTS - VBE) / 22e3 - VBE / 10e3;
+const R454: f64 = 22e3;
+const R455: f64 = 10e3;
+const ENVELOPE_SUBSTEPS: usize = 16;
+const HIHAT_BASE: AntiLogBase = AntiLogBase { reference: 150.0, run: 2.2e3, accent: 4.7e3 };
+// Cymbal anti-log converters: R428 / R433 220, R427 / R437 2.2k, R426 / R435 4.7k
+const CYMBAL_BASE: AntiLogBase = AntiLogBase { reference: 220.0, run: 2.2e3, accent: 4.7e3 };
 
 pub struct Roms {
     pub hihat: Option<Vec<u8>>,
@@ -29,50 +88,164 @@ pub struct Roms {
 }
 
 impl Roms {
-    /// Reads `hihat.bin`, `crash.bin` and `ride.bin` (32 KiB each) from `dir`; a missing or
-    /// wrong-sized file leaves that voice silent.
+    /// Reads `hihat.bin`, `crash.bin` and `ride.bin` (32 KiB each, in chip address order, as an EPROM
+    /// reader with the HN61256 pinout dumps them) from `dir`; a missing or wrong-sized file selects the
+    /// stand-in.
     pub fn load(dir: &Path) -> Self {
         let read = |name: &str| std::fs::read(dir.join(name)).ok().filter(|data| data.len() == ROM_SIZE);
         Self { hihat: read("hihat.bin"), crash: read("crash.bin"), ride: read("ride.bin") }
     }
 }
 
+fn chip_address(counter: usize, wiring: &[u8; 15]) -> usize {
+    wiring.iter().enumerate().filter(|&(bit, _)| counter >> bit & 1 == 1).map(|(_, &a)| 1 << a).sum()
+}
+
+fn dac_code(byte: u8) -> u8 {
+    DATA_WEIGHTS.iter().enumerate().filter(|&(bit, _)| byte >> bit & 1 == 1).map(|(_, &w)| w).sum()
+}
+
+/// Two-gate 4011UB astable: the first gate inverts node X (through `input_ohms`, clamped by its
+/// protection diodes) and drives X through `timing_ohms`; the second, its complement, through `farads`.
+/// The second gate follows the first's logic state (gate delay settles the race at each edge). Implicit
+/// Euler on the gate input, as `spice/rom_clock.cir`; returns the oscillator frequency.
+fn astable_hz(timing_ohms: f64, input_ohms: f64, farads: f64) -> f64 {
+    let dt = 2.2 * timing_ohms * farads / 4000.0;
+    let timing = timing_ohms + GATE_OHMS;
+    let conductance = 1.0 / GATE_OHMS + 1.0 / timing + 1.0 / input_ohms;
+    let k1 = 1.0 / (input_ohms * conductance);
+    let (mut held, mut input, mut t) = (0.0, 0.0, 0.0);
+    let mut rises = Vec::with_capacity(13);
+    while rises.len() < 13 {
+        let a = if input < LOGIC_VOLTS / 2.0 { LOGIC_VOLTS } else { 0.0 };
+        let b = LOGIC_VOLTS - a;
+        let k0 = ((b - held) / GATE_OHMS + a / timing) / conductance;
+        let mut next = input;
+        for _ in 0..30 {
+            let (high, low) = (((next - LOGIC_VOLTS) / VT).exp(), (-next / VT).exp());
+            let x = k0 + k1 * next;
+            let f = next - input - dt / GATE_INPUT_FARADS * ((x - next) / input_ohms - CLAMP_IS * (high - low));
+            let df = 1.0 - dt / GATE_INPUT_FARADS * ((k1 - 1.0) / input_ohms - CLAMP_IS / VT * (high + low));
+            let step = (f / df).clamp(-0.2, 0.2);
+            next -= step;
+            if step.abs() < 1e-9 {
+                break;
+            }
+        }
+        let x = k0 + k1 * next;
+        held += dt * (b - x - held) / (GATE_OHMS * farads);
+        if input < LOGIC_VOLTS / 2.0 && next >= LOGIC_VOLTS / 2.0 {
+            rises.push(t + dt * (LOGIC_VOLTS / 2.0 - input) / (next - input));
+        }
+        input = next;
+        t += dt;
+    }
+    10.0 / (rises[12] - rises[2])
+}
+
+/// IC72c/d, halved by IC73b.
+fn hihat_rom_hz() -> f64 {
+    static HZ: OnceLock<f64> = OnceLock::new();
+    *HZ.get_or_init(|| astable_hz(R492, R493, C160) / 2.0)
+}
+
+const TUNE_POINTS: usize = 11;
+
+/// Crash / ride ROM clock over TUNE (VR25 / VR27 rheostat, clockwise shorter), interpolated in period.
+fn cymbal_rom_hz(tune: f64) -> f64 {
+    static PERIODS: OnceLock<[f64; TUNE_POINTS]> = OnceLock::new();
+    let periods = PERIODS.get_or_init(|| {
+        std::array::from_fn(|i| {
+            let vr = TUNE_OHMS * (1.0 - i as f64 / (TUNE_POINTS - 1) as f64);
+            2.0 / astable_hz(CYMBAL_TIMING_OHMS + vr, CYMBAL_INPUT_OHMS, CYMBAL_FARADS)
+        })
+    });
+    let x = tune.clamp(0.0, 1.0) * (TUNE_POINTS - 1) as f64;
+    let i = (x as usize).min(TUNE_POINTS - 2);
+    1.0 / (periods[i] + (x - i as f64) * (periods[i + 1] - periods[i]))
+}
+
+/// Ebers-Moll collector current, and its slope, of a transistor driven with base current `ib` at
+/// `vce` (`vec` for a PNP).
+fn collector_current(vce: f64, ib: f64, bf: f64, br: f64) -> (f64, f64) {
+    let reverse = (-vce / VT).exp();
+    let d = 1.0 / bf + reverse / br;
+    let ic = ib * (1.0 - (1.0 + 1.0 / br) * reverse) / d;
+    (ic, ib * ((1.0 + 1.0 / br) / bf + 1.0 / br) * reverse / (VT * d * d))
+}
+
+/// Counter, ROM (or stand-in) and latch: DAC codes per ROM clock, averaged over each audio sample.
 struct Playback {
     data: Option<Vec<u8>>,
+    wiring: &'static [u8; 15],
     stand_in: StandIn,
-    nominal_step: f64,
     position: f64,
-    end: usize,
+    forced: usize,
+    stop: usize,
+    running: bool,
+    latched: usize,
+    latch: f64,
 }
 
 impl Playback {
-    fn new(sample_rate: f64, data: Option<Vec<u8>>, stand_in: StandInSound) -> Self {
+    fn new(data: Option<Vec<u8>>, wiring: &'static [u8; 15], stand_in: StandInSound) -> Self {
         Self {
             data,
-            stand_in: StandIn::new(sample_rate, stand_in),
-            nominal_step: ROM_CLOCK_HZ / sample_rate,
+            wiring,
+            stand_in: StandIn::new(stand_in),
             position: 0.0,
-            end: 0,
+            forced: 0,
+            stop: 0,
+            running: false,
+            latched: usize::MAX,
+            latch: MID_CODE,
         }
     }
 
-    fn start(&mut self, (start, end): (usize, usize)) {
-        self.position = start as f64;
-        self.end = end;
+    /// TRIG resets the counters; `forced` counter bits are ORed in (closed hi-hat), RUN drops at `stop`.
+    fn start(&mut self, forced: usize, stop: usize) {
+        (self.position, self.forced, self.stop, self.running, self.latched) = (0.0, forced, stop, true, usize::MAX);
     }
 
-    /// DAC volts around zero (the output is AC coupled), or 0 once the sound has played to its end.
-    fn next(&mut self, step: f64, noise: f64) -> f64 {
-        let address = self.position as usize;
-        if address >= self.end {
-            return 0.0;
+    fn counter(&self) -> usize {
+        self.position as usize
+    }
+
+    fn code(&mut self, n: usize, rom_hz: f64, noise: f64) -> f64 {
+        if n != self.latched {
+            self.latched = n;
+            self.latch = match &self.data {
+                Some(data) => dac_code(data[chip_address(n | self.forced, self.wiring)]) as f64,
+                None => (MID_CODE + 63.0 * self.stand_in.next(rom_hz, noise)).round().clamp(0.0, 63.0),
+            };
         }
-        self.position += step;
-        let unit = match &self.data {
-            Some(data) => (data[address] & DATA_MASK) as f64 / DATA_MASK as f64 - 0.5,
-            None => self.stand_in.next(step / self.nominal_step, noise),
-        };
-        unit * FULL_SWING_VOLTS
+        self.latch
+    }
+
+    /// Mean DAC code over the next `step` ROM clocks.
+    fn next(&mut self, step: f64, rom_hz: f64, noise: f64) -> f64 {
+        if !self.running {
+            return self.latch;
+        }
+        let (mut t, end, mut sum) = (self.position, self.position + step, 0.0);
+        while t < end {
+            let n = t as usize;
+            if n >= self.stop {
+                self.running = false;
+                sum += self.latch * (end - t);
+                break;
+            }
+            let until = (n as f64 + 1.0).min(end);
+            sum += self.code(n, rom_hz, noise) * (until - t);
+            t = until;
+        }
+        self.position = end;
+        sum / step
+    }
+
+    /// DAC open-circuit volts over the next `step` ROM clocks, one mean per VCA substep.
+    fn dac_volts(&mut self, step: f64, rom_hz: f64, noise: f64) -> [f64; VCA_SUBSTEPS] {
+        std::array::from_fn(|_| LOGIC_VOLTS * self.next(step / VCA_SUBSTEPS as f64, rom_hz, noise) / 63.0)
     }
 }
 
@@ -80,45 +253,163 @@ impl Playback {
 pub struct StandInSound {
     highpass_hz: f64,
     noise_mix: f64,
+    cymbal: CymbalCircuit,
 }
 
-const HIHAT_STAND_IN: StandInSound = StandInSound { highpass_hz: 7000.0, noise_mix: 0.3 };
-pub const CRASH_STAND_IN: StandInSound = StandInSound { highpass_hz: 4000.0, noise_mix: 0.4 };
-pub const RIDE_STAND_IN: StandInSound = StandInSound { highpass_hz: 6500.0, noise_mix: 0.15 };
+#[derive(Clone, Copy)]
+struct CymbalCircuit {
+    wiring: &'static [u8; 15],
+    /// R432 (crash) / R439 (ride) into the anti-log converter.
+    envelope_ohms: f64,
+}
+
+const HIHAT_STAND_IN: StandInSound = StandInSound { highpass_hz: 7000.0, noise_mix: 0.3, cymbal: CRASH };
+pub const CRASH_STAND_IN: StandInSound = StandInSound { highpass_hz: 4000.0, noise_mix: 0.4, cymbal: CRASH };
+pub const RIDE_STAND_IN: StandInSound = StandInSound { highpass_hz: 6500.0, noise_mix: 0.15, cymbal: RIDE };
+const CRASH: CymbalCircuit = CymbalCircuit { wiring: &HIHAT_CRASH_ADDRESS, envelope_ohms: 270e3 };
+const RIDE: CymbalCircuit = CymbalCircuit { wiring: &RIDE_ADDRESS, envelope_ohms: 470e3 };
 /// Six detuned square waves, the classic analog metallic source (not the 909's ROM sound).
 const SQUARE_HZ: [f64; 6] = [205.3, 304.4, 369.6, 522.7, 540.0, 800.0];
 
-/// Squares plus the NOISE net through two one-pole high-passes; output roughly within ±0.5.
+/// Squares plus the NOISE net through two one-pole high-passes, one value per ROM clock, clipped to
+/// ±0.5 (the DAC range: the real data is normalised for S/N, p.5).
+/// Its pitch follows the ROM clock as a dump's would.
 struct StandIn {
-    h: f64,
     sound: StandInSound,
     phases: [f64; 6],
     highpass: [(f64, f64); 2],
 }
 
 impl StandIn {
-    fn new(sample_rate: f64, sound: StandInSound) -> Self {
-        Self { h: 1.0 / sample_rate, sound, phases: [0.0; 6], highpass: [(0.0, 0.0); 2] }
+    fn new(sound: StandInSound) -> Self {
+        Self { sound, phases: [0.0; 6], highpass: [(0.0, 0.0); 2] }
     }
 
-    fn next(&mut self, ratio: f64, noise: f64) -> f64 {
+    fn next(&mut self, rom_hz: f64, noise: f64) -> f64 {
+        let ratio = rom_hz / hihat_rom_hz();
         let mut squares = 0.0;
         for (phase, hz) in self.phases.iter_mut().zip(SQUARE_HZ) {
-            *phase = (*phase + hz * ratio * self.h).fract();
+            *phase = (*phase + hz * ratio / rom_hz).fract();
             squares += if *phase < 0.5 { 1.0 } else { -1.0 };
         }
         let centred_noise = (noise - crate::noise::HIGH_VOLTS / 2.0) / 2.5;
         let mut x = (1.0 - self.sound.noise_mix) * squares / 6.0 + self.sound.noise_mix * centred_noise;
         let rc = 1.0 / (std::f64::consts::TAU * self.sound.highpass_hz * ratio);
-        let a = rc / (rc + self.h);
+        let a = rc / (rc + 1.0 / rom_hz);
         for (last_in, last_out) in &mut self.highpass {
             let y = a * (*last_out + x - *last_in);
             *last_in = x;
             *last_out = y;
             x = y;
         }
-        0.5 * x
+        x.clamp(-0.5, 0.5)
     }
+}
+
+/// Left base of the dual PNP: to +5 V (`reference`), RUN through `run`, ACC through `accent` plus the
+/// accent DAC. Returns its offset from the +5 V right base.
+/// The left PNP's collector sits at the +5 V summing node (Vec ≈ VBE), the right one's at the VCA base
+/// (Vec ≈ 5 V): Early effect on the converter's ratio.
+const EARLY_RATIO: f64 = (1.0 + LOGIC_VOLTS / PNP_VAF) / (1.0 + VBE / PNP_VAF);
+
+struct AntiLogBase {
+    reference: f64,
+    run: f64,
+    accent: f64,
+}
+
+impl AntiLogBase {
+    fn offset(&self, run_volts: f64, accent_volts: f64) -> f64 {
+        let accent = self.accent + ACCENT_DAC_OHMS;
+        ((run_volts - LOGIC_VOLTS) / self.run + (accent_volts - LOGIC_VOLTS) / accent)
+            / (1.0 / self.reference + 1.0 / self.run + 1.0 / accent)
+    }
+}
+
+/// DAC → coupling capacitor → 22 ohm node → VCA transistor → 47k transimpedance → two Sallen-Key
+/// low-passes → output capacitor → LEVEL amplifier. The transimpedance stage runs at a noise gain of
+/// ~160, so its op-amp's gain-bandwidth shapes the VCA: it is the netlists' M5218 macro-model.
+struct Chain {
+    h: f64,
+    coupling: f64,
+    node: f64,
+    virtual_ground: f64,
+    opamp: f64,
+    filter: Trapezoid<5, 1>,
+    level: f64,
+}
+
+impl Chain {
+    fn new(sample_rate: f64, output_farads: f64) -> Self {
+        let h = 1.0 / sample_rate;
+        let (a, b) = filter_matrices(output_farads);
+        Self {
+            h,
+            coupling: LOGIC_VOLTS * MID_CODE / 63.0,
+            node: 0.0,
+            virtual_ground: 0.0,
+            opamp: 0.0,
+            filter: Trapezoid::new(&a, &b, h),
+            level: 0.5,
+        }
+    }
+
+    /// `dac_volts`: the DAC's mean over each substep, so the loop sees the ROM steps.
+    fn process(&mut self, dac_volts: [f64; VCA_SUBSTEPS], base_current: f64) -> f64 {
+        let dt = self.h / VCA_SUBSTEPS as f64;
+        let hold = 1.0 + dt / (OPAMP_OHMS * OPAMP_FARADS);
+        for dac in dac_volts {
+            let drive = dac - self.coupling;
+            let (mut n, mut vg) = (self.node, self.virtual_ground);
+            let mut output = self.opamp;
+            for _ in 0..30 {
+                let swing = (-OPAMP_GAIN * vg).tanh();
+                output = (self.opamp + dt / OPAMP_FARADS * OPAMP_AMPS * swing) / hold;
+                let d_output = -dt / OPAMP_FARADS * OPAMP_AMPS * OPAMP_GAIN * (1.0 - swing * swing) / hold;
+                let (ic, slope) = collector_current(vg - n, base_current, BJT_BF, BJT_BR);
+                let f1 = (drive - n) / DAC_OHMS - n / R_SHUNT + base_current + ic;
+                let f2 = (output - vg) / R_VCA_FEEDBACK - ic;
+                let (j11, j12) = (-1.0 / DAC_OHMS - 1.0 / R_SHUNT - slope, slope);
+                let (j21, j22) = (slope, (d_output - 1.0) / R_VCA_FEEDBACK - slope);
+                let det = j11 * j22 - j12 * j21;
+                let dn = ((f1 * j22 - f2 * j12) / det).clamp(-0.02, 0.02);
+                let dvg = ((f2 * j11 - f1 * j21) / det).clamp(-0.02, 0.02);
+                n -= dn;
+                vg -= dvg;
+                if dn.abs() < 1e-12 && dvg.abs() < 1e-12 {
+                    break;
+                }
+            }
+            (self.node, self.virtual_ground, self.opamp) = (n, vg, output);
+            self.coupling += dt * (drive - n) / (DAC_OHMS * C_COUPLING);
+        }
+        self.filter.step([self.opamp]);
+        let s = &self.filter.state;
+        -LEVEL_OHMS * self.level * (s[3] - s[4]) / R_LEVEL_INPUT
+    }
+
+    fn set_level(&mut self, position: f64) {
+        self.level = position;
+    }
+}
+
+/// States: C148, C149 (Q80 base), C150, C151 (Q81 base), output capacitor; input: IC67b output.
+fn filter_matrices(output_farads: f64) -> (Matrix<5, 5>, Matrix<5, 1>) {
+    let [c1, c2, c3, c4] = FILTER_FARADS;
+    let r = R_FILTER;
+    let mut a = [[0.0; 5]; 5];
+    a[0][0] = -2.0 / (r * c1);
+    a[0][1] = -1.0 / (r * c1);
+    a[1][0] = 1.0 / (r * c2);
+    a[2][1] = 1.0 / (r * c3);
+    a[2][2] = -2.0 / (r * c3);
+    a[2][3] = -1.0 / (r * c3);
+    a[3][2] = 1.0 / (r * c4);
+    a[4][3] = 1.0 / (R_LEVEL_INPUT * output_farads);
+    a[4][4] = -1.0 / (R_LEVEL_INPUT * output_farads);
+    let mut b = [[0.0; 1]; 5];
+    b[0][0] = 1.0 / (r * c1);
+    (a, b)
 }
 
 fn audio_taper(position: f64) -> f64 {
@@ -127,45 +418,80 @@ fn audio_taper(position: f64) -> f64 {
 
 pub struct HiHat {
     rom: Playback,
+    rom_hz: f64,
     step: f64,
     h: f64,
-    envelope: f64,
-    open: bool,
-    gain: f64,
-    level: f64,
+    chain: Chain,
+    c135: f64,
+    q73: f64,
+    trig_left: u32,
+    closed: bool,
+    accent: f64,
     closed_decay: f64,
     open_decay: f64,
 }
 
 impl HiHat {
     pub fn new(sample_rate: f64, rom: Option<Vec<u8>>) -> Self {
+        let rom_hz = hihat_rom_hz();
         Self {
-            rom: Playback::new(sample_rate, rom, HIHAT_STAND_IN),
-            step: ROM_CLOCK_HZ / sample_rate,
+            rom: Playback::new(rom, &HIHAT_CRASH_ADDRESS, HIHAT_STAND_IN),
+            rom_hz,
+            step: rom_hz / sample_rate,
             h: 1.0 / sample_rate,
-            envelope: 0.0,
-            open: false,
-            gain: 0.0,
-            level: 0.5,
+            chain: Chain::new(sample_rate, C134),
+            c135: LOGIC_VOLTS,
+            q73: 0.0,
+            trig_left: 0,
+            closed: false,
+            accent: LOGIC_VOLTS,
             closed_decay: 0.5,
             open_decay: 0.5,
         }
+    }
+
+    /// C135 charges from +5 V through R452 + VR23 and through R453 from IC67a's +5 V summing node, plus
+    /// R451 + VR21 via Q73 when closed; Q74
+    /// empties it during TRIG.
+    fn envelope_step(&mut self) {
+        let open = R452 + VR23 * audio_taper(self.open_decay);
+        let closed = R451 + VR21 * self.closed_decay;
+        let trig_base = if self.trig_left > 0 { (LOGIC_VOLTS - VBE) / R454 - VBE / R455 } else { 0.0 };
+        let dt = self.h / ENVELOPE_SUBSTEPS as f64;
+        for _ in 0..ENVELOPE_SUBSTEPS {
+            let mut charge = (LOGIC_VOLTS - self.c135) * (1.0 / open + 1.0 / R453);
+            if self.closed {
+                for _ in 0..4 {
+                    let vec = LOGIC_VOLTS - self.c135 - self.q73 * closed;
+                    let (ic, slope) = collector_current(vec, Q73_BASE_AMPS, PNP_BF, PNP_BR);
+                    self.q73 -= (self.q73 - ic) / (1.0 + slope * closed);
+                }
+                charge += self.q73;
+            }
+            let (discharge, _) = collector_current(self.c135, trig_base, BJT_BF, BJT_BR);
+            self.c135 += dt * (charge - discharge) / C135;
+        }
+        self.trig_left = self.trig_left.saturating_sub(1);
     }
 }
 
 impl Voice for HiHat {
     /// Variant 0 = closed, 1 = open; a closed hit chokes an open one by restarting the shared circuit.
     fn trigger(&mut self, variant: usize, accent_volts: f64) {
-        self.open = variant == 1;
-        self.rom.start(if self.open { OPEN_RANGE } else { CLOSED_RANGE });
-        self.envelope = 1.0;
-        self.gain = accent_volts / ACCENT_REFERENCE_VOLTS;
+        self.closed = variant == 0;
+        if self.closed {
+            self.rom.start(0x6000, 0x2000);
+        } else {
+            self.rom.start(0, 0x6000);
+        }
+        self.trig_left = (TRIG_SECONDS / self.h).round() as u32;
+        self.accent = accent_volts;
     }
 
-    /// Panel order: LEVEL, CH DECAY (VR21 100k), OH DECAY (VR23 1M).
+    /// Panel order: LEVEL (VR22 50k(B)), CH DECAY (VR21 100k(B)), OH DECAY (VR23 1M(A)).
     fn set_knob(&mut self, knob: usize, position: f64) {
         match knob {
-            0 => self.level = position,
+            0 => self.chain.set_level(position),
             1 => self.closed_decay = position,
             2 => self.open_decay = position,
             _ => {}
@@ -173,62 +499,61 @@ impl Voice for HiHat {
     }
 
     fn process(&mut self, noise: f64) -> f64 {
-        let decay_resistance = if self.open {
-            100e3 + 1e6 * audio_taper(self.open_decay)
-        } else {
-            10e3 + 100e3 * audio_taper(self.closed_decay)
-        };
-        self.envelope *= (-self.h / (decay_resistance * C135)).exp();
-        self.rom.next(self.step, noise) * self.envelope * self.gain * 2.0 * self.level
+        self.envelope_step();
+        let dac = self.rom.dac_volts(self.step, self.rom_hz, noise);
+        let run = if self.rom.running { LOGIC_VOLTS } else { 0.0 };
+        let envelope = ((LOGIC_VOLTS - self.c135) / R453).max(0.0);
+        let base = envelope * EARLY_RATIO * (HIHAT_BASE.offset(run, self.accent) / VT).exp();
+        self.chain.process(dac, base)
     }
 }
 
-/// Crash or ride: the whole ROM plays once; TUNE moves the ROM clock.
+/// Crash or ride: the whole ROM plays once; TUNE moves the ROM clock; counter bits c9-c14 make the
+/// envelope.
 pub struct Cymbal {
     rom: Playback,
-    base_step: f64,
-    gain: f64,
-    level: f64,
-    tune: f64,
+    circuit: CymbalCircuit,
+    sample_rate: f64,
+    rom_hz: f64,
+    chain: Chain,
+    accent: f64,
 }
-
-/// The p.5 text says the envelope is rebuilt from the ROM address through an anti-log converter
-/// (IC52b, Q70, Q71); its curve is not given. This is the decay over the full ROM, in nepers.
-const CYMBAL_DECAY_NEPERS: f64 = 3.0;
-/// TUNE range as a clock ratio; not given in the manual.
-const TUNE_RANGE: (f64, f64) = (0.75, 1.25);
 
 impl Cymbal {
     pub fn new(sample_rate: f64, rom: Option<Vec<u8>>, stand_in: StandInSound) -> Self {
         Self {
-            rom: Playback::new(sample_rate, rom, stand_in),
-            base_step: ROM_CLOCK_HZ / sample_rate,
-            gain: 0.0,
-            level: 0.5,
-            tune: 0.5,
+            rom: Playback::new(rom, stand_in.cymbal.wiring, stand_in),
+            circuit: stand_in.cymbal,
+            sample_rate,
+            rom_hz: cymbal_rom_hz(0.5),
+            chain: Chain::new(sample_rate, C_CYMBAL_OUTPUT),
+            accent: LOGIC_VOLTS,
         }
     }
 }
 
 impl Voice for Cymbal {
     fn trigger(&mut self, _variant: usize, accent_volts: f64) {
-        self.rom.start((0, ROM_SIZE));
-        self.gain = accent_volts / ACCENT_REFERENCE_VOLTS;
+        self.rom.start(0, ROM_SIZE);
+        self.accent = accent_volts;
     }
 
-    /// Panel order: LEVEL, TUNE.
+    /// Panel order: LEVEL (VR24 / VR26 50k(B)), TUNE (VR25 / VR27 10k(B)).
     fn set_knob(&mut self, knob: usize, position: f64) {
         match knob {
-            0 => self.level = position,
-            1 => self.tune = position,
+            0 => self.chain.set_level(position),
+            1 => self.rom_hz = cymbal_rom_hz(position),
             _ => {}
         }
     }
 
     fn process(&mut self, noise: f64) -> f64 {
-        let ratio = TUNE_RANGE.0 + (TUNE_RANGE.1 - TUNE_RANGE.0) * self.tune;
-        let envelope = (-CYMBAL_DECAY_NEPERS * self.rom.position / ROM_SIZE as f64).exp();
-        self.rom.next(self.base_step * ratio, noise) * envelope * self.gain * 2.0 * self.level
+        let envelope_code = if self.rom.running { (self.rom.counter() >> 9 & 63) as f64 } else { 0.0 };
+        let dac = self.rom.dac_volts(self.rom_hz / self.sample_rate, self.rom_hz, noise);
+        let run = if self.rom.running { LOGIC_VOLTS } else { 0.0 };
+        let envelope = LOGIC_VOLTS * (1.0 - envelope_code / 63.0) / (self.circuit.envelope_ohms + DAC_OHMS);
+        let base = envelope * EARLY_RATIO * (CYMBAL_BASE.offset(run, self.accent) / VT).exp();
+        self.chain.process(dac, base)
     }
 }
 
@@ -236,28 +561,60 @@ impl Voice for Cymbal {
 mod tests {
     use super::*;
 
+    /// `spice/rom_clock.cir`: hi-hat 76.06 kHz; crash / ride 57.88, 80.49, 134.16 kHz at TUNE 0, 0.5, 1.
     #[test]
-    fn closed_hihat_plays_the_top_quarter_of_the_rom_and_stops() {
-        let mut rom = vec![0u8; ROM_SIZE];
-        rom[0x6000..].fill(0x3F);
-        let mut hat = HiHat::new(30e3, Some(rom));
+    fn rom_clocks_follow_the_reference_astables() {
+        let close = |actual: f64, expected: f64| (actual / expected - 1.0).abs() < 0.002;
 
-        hat.trigger(0, 10.0);
-        let first = hat.process(7.5);
-        let after_end: f64 = (0..0x2000 + 10).map(|_| hat.process(7.5)).last().unwrap();
-
-        assert!(first > 0.0, "closed hat starts at 0x6000 (full-scale data)");
-        assert_eq!(after_end, 0.0);
+        assert!(close(2.0 * hihat_rom_hz(), 76.06e3), "{}", 2.0 * hihat_rom_hz());
+        assert!(close(2.0 * cymbal_rom_hz(0.0), 57.88e3), "{}", 2.0 * cymbal_rom_hz(0.0));
+        assert!(close(2.0 * cymbal_rom_hz(0.5), 80.49e3), "{}", 2.0 * cymbal_rom_hz(0.5));
+        assert!(close(2.0 * cymbal_rom_hz(1.0), 134.16e3), "{}", 2.0 * cymbal_rom_hz(1.0));
     }
 
     #[test]
-    fn without_a_rom_the_stand_in_plays_for_the_rom_length_then_stops() {
-        let mut ride = Cymbal::new(30e3, None, RIDE_STAND_IN);
+    fn counter_bits_reach_the_rom_through_the_drawn_wiring() {
+        assert_eq!(chip_address(1 << 2, &HIHAT_CRASH_ADDRESS), 1 << 11);
+        assert_eq!(chip_address(0x6000, &HIHAT_CRASH_ADDRESS), 0x6000);
+        assert_eq!(chip_address(1, &RIDE_ADDRESS), 1 << 2);
+        assert_eq!(chip_address(1 << 9, &RIDE_ADDRESS), 1 << 13);
+    }
 
-        ride.trigger(0, 10.0);
-        let sound: Vec<f64> = (0..ROM_SIZE + 10).map(|_| ride.process(7.5)).collect();
+    #[test]
+    fn data_bit_d2_is_the_dac_msb_and_d5_the_lsb() {
+        assert_eq!(dac_code(1 << 2), 32);
+        assert_eq!(dac_code(1 << 5), 1);
+        assert_eq!(dac_code(0x3F), 63);
+    }
 
-        assert!(sound[..1000].iter().any(|s| s.abs() > 0.01));
-        assert_eq!(sound[ROM_SIZE + 5], 0.0);
+    #[test]
+    fn closed_hihat_plays_counter_0x6000_up_and_stops_after_0x2000_clocks() {
+        let mut rom = vec![0u8; ROM_SIZE];
+        rom[chip_address(0x6000, &HIHAT_CRASH_ADDRESS)] = 0x3F;
+        let mut playback = Playback::new(Some(rom), &HIHAT_CRASH_ADDRESS, HIHAT_STAND_IN);
+
+        playback.start(0x6000, 0x2000);
+        let first = playback.next(1.0, 35e3, 7.5);
+        let second = playback.next(1.0, 35e3, 7.5);
+        playback.next(0x2000 as f64, 35e3, 7.5);
+
+        assert_eq!((first, second), (63.0, 0.0));
+        assert!(!playback.running);
+    }
+
+    /// After the stop only a slow drift is left: the VCA's base-current offset leaving through C133.
+    #[test]
+    fn without_a_rom_the_stand_in_plays_the_whole_rom_then_the_voice_mutes() {
+        let mut ride = Cymbal::new(48e3, None, RIDE_STAND_IN);
+        let stop = (ROM_SIZE as f64 / cymbal_rom_hz(0.5) * 48e3) as usize;
+
+        ride.trigger(0, 5.0);
+        let sound: Vec<f64> = (0..stop + 4800).map(|_| ride.process(7.5)).collect();
+
+        let largest_step = |range: std::ops::Range<usize>| {
+            sound[range].windows(2).fold(0f64, |m, pair| m.max((pair[1] - pair[0]).abs()))
+        };
+        assert!(largest_step(0..4800) > 0.5);
+        assert!(largest_step(stop + 480..stop + 4800) < 1e-3);
     }
 }
