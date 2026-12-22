@@ -1,5 +1,7 @@
 # nine-oh-nine
 
+![The front panel, seen from above](docs/public/panel.webp)
+
 A circuit-level emulation of the 1984 TR-909 drum machine, in Rust. Each voice is modelled from the service
 notes' schematics and checked against ngspice netlists (`spice/`); the sequencer follows the v4.0 firmware's
 timing, accent and shuffle logic. See `docs/fidelity-audit.md` for what is verified and what is still open.

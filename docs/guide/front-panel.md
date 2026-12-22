@@ -12,6 +12,8 @@ On the original you hold one key while pressing another. With a mouse there are 
 
 Point at a key for half a second to see what it combines with.
 
+![A hint above key 5, explaining that keys 1–16 pick the pattern to play and how to edit its steps.](./images/hint.webp)
+
 ## Write a pattern
 
 The machine starts in pattern play, where keys 1–16 choose which pattern plays. To edit steps:
@@ -24,12 +26,21 @@ The machine starts in pattern play, where keys 1–16 choose which pattern plays
 On bass drum, snare, toms and closed hi-hat, each click moves a step from off to weak, to strong, and back to off.
 Other instruments are simply on or off.
 
+![Pattern write with the bass drum selected: keys 5, 9 and 13 are lit, and key 1 is dark.](./images/pattern-write.webp)
+
+A lit key is a written step. The playing position inverts the light of the step it passes: here it is on step 1, which
+is written but shows dark.
+
 When the machine is stopped, keys 1–16 choose the pattern to write instead. To leave pattern write, click a PATTERN
 PLAY key while the machine is running.
 
 ## Choose an instrument
 
-Click **INSTRUMENT SELECT**, then:
+Click **INSTRUMENT SELECT**. Its light stays on, along with the keys of the current instrument.
+
+![INSTRUMENT SELECT held down, with its hint showing which keys to click next.](./images/instrument-select.webp)
+
+Then:
 
 | To write | Click |
 |---|---|
@@ -52,6 +63,10 @@ These work in pattern write. Click the function key, then a key from 1 to 16.
 | SHUFFLE/FLAM | 8–16 | Flam spacing, from the tightest (9) to the widest (16, or 8) |
 | CLEAR | 1–16 | Clears that instrument when running, or that pattern when stopped |
 
+While SHUFFLE/FLAM is down, the lit keys show the current shuffle and flam.
+
+![SHUFFLE/FLAM held down: key 4 is lit for the shuffle and key 9 for the flam.](./images/shuffle.webp)
+
 ## Play several patterns
 
 - **Play a range:** in pattern play, hold keyboard Shift and click the first and last pattern.
@@ -65,6 +80,9 @@ A track is a list of patterns, one per measure.
 1. Click **SHIFT**, then a **TRACK PLAY** key, to enter track write.
 2. Choose a pattern with keys 1–16, then click **ENTER**. The display moves to the next measure.
 3. Repeat for each measure. **BACK** and **FWD** move between measures.
+
+   ![Track write after entering two measures: the display shows measure 3.](./images/track-write.webp)
+
 4. Click the TRACK PLAY key to leave track write, then **START** to hear the track.
 
 In a track mode, click **TEMPO** then **ENTER** to store the current tempo with the track. Click **TEMPO** then the

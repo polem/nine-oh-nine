@@ -54,6 +54,10 @@
   font-size: 14px;
 }
 
+.vp-doc img {
+  border-radius: 8px;
+}
+
 .panel-shot {
   max-width: 1200px;
   margin: 0 auto;

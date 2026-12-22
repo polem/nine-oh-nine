@@ -13,6 +13,8 @@ cargo run --release -p tr909_app --bin tr909
 
 Use `--release`: the circuits are simulated in real time.
 
+![The app at launch: the display reads 138 BPM and the first PATTERN PLAY key is lit.](./images/at-launch.webp)
+
 The machine starts with a techno pattern playing. Drag a knob up or down to change the sound, and use
 **START** and **STOP/CONT** to control playback. To write your own pattern, see
 [Front panel](./front-panel#write-a-pattern).
