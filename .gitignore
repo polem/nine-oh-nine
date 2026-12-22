@@ -4,3 +4,7 @@
 /spice/bd_preset.cir
 /spice/bd_noatk.cir
 /.claude
+/docs/node_modules
+/docs/.vitepress/cache
+/docs/.vitepress/dist
+.DS_Store

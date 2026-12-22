@@ -1,0 +1,71 @@
+# Front panel
+
+The panel follows the original's Owner's Manual. Most keys do different things depending on the mode, and many work
+in combination with another key.
+
+## Hold a key with the mouse
+
+On the original you hold one key while pressing another. With a mouse there are two ways to do it:
+
+- **Click** a function key, such as SHIFT or INSTRUMENT SELECT. It stays down for one combination.
+- **Hold Shift on your keyboard** and click. Every key you click stays down until you let go of Shift.
+
+Point at a key for half a second to see what it combines with.
+
+## Write a pattern
+
+The machine starts in pattern play, where keys 1–16 choose which pattern plays. To edit steps:
+
+1. Make sure the machine is running. Click **START** if it isn't.
+2. Click **SHIFT**, then the lit **PATTERN PLAY** key. You are now in pattern write.
+3. Click **INSTRUMENT SELECT**, then the key above the instrument's name.
+4. Click keys 1–16 to write steps.
+
+On bass drum, snare, toms and closed hi-hat, each click moves a step from off to weak, to strong, and back to off.
+Other instruments are simply on or off.
+
+When the machine is stopped, keys 1–16 choose the pattern to write instead. To leave pattern write, click a PATTERN
+PLAY key while the machine is running.
+
+## Choose an instrument
+
+Click **INSTRUMENT SELECT**, then:
+
+| To write | Click |
+|---|---|
+| A drum or cymbal | One of its keys |
+| Open hi-hat | 13 and 14, holding keyboard Shift |
+| Flams on a drum | Both of its keys, holding keyboard Shift |
+| Total accent | ENTER |
+
+Total accent raises every hit on a step by the amount set on the **TOTAL ACCENT** knob.
+
+## Pattern settings
+
+These work in pattern write. Click the function key, then a key from 1 to 16.
+
+| Function key | Then | Effect |
+|---|---|---|
+| SCALE | – | Next step length: 16ths, 32nds, 8th or 16th triplets |
+| LAST STEP | 1–16 | Pattern length |
+| SHUFFLE/FLAM | 1–7 | Shuffle, from none (1) to the most (7) |
+| SHUFFLE/FLAM | 8–16 | Flam spacing, from the tightest (9) to the widest (16, or 8) |
+| CLEAR | 1–16 | Clears that instrument when running, or that pattern when stopped |
+
+## Play several patterns
+
+- **Play a range:** in pattern play, hold keyboard Shift and click the first and last pattern.
+- **Save the range as a chain:** do the same in pattern write while stopped, then click **ENTER**. Selecting any
+  pattern of the chain now plays all of it.
+
+## Build a track
+
+A track is a list of patterns, one per measure.
+
+1. Click **SHIFT**, then a **TRACK PLAY** key, to enter track write.
+2. Choose a pattern with keys 1–16, then click **ENTER**. The display moves to the next measure.
+3. Repeat for each measure. **BACK** and **FWD** move between measures.
+4. Click the TRACK PLAY key to leave track write, then **START** to hear the track.
+
+In a track mode, click **TEMPO** then **ENTER** to store the current tempo with the track. Click **TEMPO** then the
+TRACK key to recall it.

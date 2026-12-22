@@ -4,6 +4,8 @@ A circuit-level emulation of the 1984 TR-909 drum machine, in Rust. Each voice i
 notes' schematics and checked against ngspice netlists (`spice/`); the sequencer follows the v4.0 firmware's
 timing, accent and shuffle logic. See `docs/fidelity-audit.md` for what is verified and what is still open.
 
+Documentation: https://polem.github.io/nine-oh-nine/ (sources in `docs/`, `npm run dev` there to preview).
+
 - `src/`: the voices and the machine.
 - `panel/`: the front panel's 3D view and key logic, shared by the app and the plugin.
 - `app/`: overhead 3D view of the front panel with the step sequencer, control pipe and MIDI input.
