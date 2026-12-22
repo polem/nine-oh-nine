@@ -139,9 +139,13 @@ impl Front {
         let Some(hint) = pointer::hint(&self.camera, &self.hover, &self.operator, self.params.shared.running(), viewport) else { return };
         let half = HINT_WIDTH * 0.5 + HINT_MARGIN;
         let x = hint.anchor.0.clamp(half, viewport.0 - half);
+        let (y, pivot) = match hint.above {
+            true => (hint.anchor.1 - HINT_MARGIN, Align2::CENTER_BOTTOM),
+            false => (hint.anchor.1 + HINT_MARGIN, Align2::CENTER_TOP),
+        };
         egui::Area::new(Id::new("hint"))
-            .fixed_pos(Pos2::new(x, hint.anchor.1 - HINT_MARGIN))
-            .pivot(Align2::CENTER_BOTTOM)
+            .fixed_pos(Pos2::new(x, y))
+            .pivot(pivot)
             .interactable(false)
             .show(ctx, |ui| {
                 egui::Frame::new().fill(Color32::from_rgb(0x1e, 0x1f, 0x22)).corner_radius(6.0).inner_margin(12.0).show(ui, |ui| {

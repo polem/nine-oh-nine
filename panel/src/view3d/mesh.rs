@@ -99,12 +99,13 @@ fn centroid(outline: &[(f32, f32)]) -> (f32, f32) {
 
 fn outward(a: (f32, f32), b: (f32, f32), center: (f32, f32)) -> (f32, f32) {
     let (nx, ny) = (b.1 - a.1, a.0 - b.0);
-    let length = (nx * nx + ny * ny).sqrt() * if nx * (a.0 - center.0) + ny * (a.1 - center.1) < 0.0 { -1.0 } else { 1.0 };
+    let length = nx.hypot(ny) * if nx * (a.0 - center.0) + ny * (a.1 - center.1) < 0.0 { -1.0 } else { 1.0 };
     (nx / length, ny / length)
 }
 
 fn circle(cx: f32, cy: f32, radius: f32) -> Vec<(f32, f32)> {
-    (0..28).map(|k| (TAU * k as f32 / 28.0).sin_cos()).map(|(sin, cos)| (cx + radius * cos, cy + radius * sin)).collect()
+    let segments = if radius < 3.0 { 8 } else { 28 };
+    (0..segments).map(|k| (TAU * k as f32 / segments as f32).sin_cos()).map(|(sin, cos)| (cx + radius * cos, cy + radius * sin)).collect()
 }
 
 fn rectangle(x0: f32, y0: f32, x1: f32, y1: f32) -> [(f32, f32); 4] {
@@ -272,9 +273,8 @@ impl Builder {
             let (origin, end) = (place(0.0, 0.0, 0.0), place(a, b, depth));
             norm(std::array::from_fn(|i| end[i] - origin[i]))
         };
-        let outwards = (to - from).signum();
         let center = centroid(outline);
-        let shoulder = to - bevel * outwards;
+        let shoulder = to - bevel;
         let cap = inset(outline, bevel);
         let params = [KIND_PLAIN, gloss, 0.0, 0.9];
         for k in 0..outline.len() {
@@ -288,28 +288,28 @@ impl Builder {
             face([place(a.0, a.1, from), place(b.0, b.1, from), place(b.0, b.1, shoulder), place(a.0, a.1, shoulder)], direction(nx, ny, 0.0));
             if bevel > 0.0 {
                 let (c, d) = (cap[next], cap[k]);
-                face([place(a.0, a.1, shoulder), place(b.0, b.1, shoulder), place(c.0, c.1, to), place(d.0, d.1, to)], direction(nx, ny, outwards));
+                face([place(a.0, a.1, shoulder), place(b.0, b.1, shoulder), place(c.0, c.1, to), place(d.0, d.1, to)], direction(nx, ny, 1.0));
             }
         }
-        let normal = direction(0.0, 0.0, outwards);
+        let normal = direction(0.0, 0.0, 1.0);
         let points: Vec<u32> = cap.iter().map(|p| self.vertex(place(p.0, p.1, to), normal, color, [0.0, 0.0], params)).collect();
         for k in 1..points.len() - 1 {
             self.tri(points[0], points[k], points[k + 1]);
         }
     }
 
-    /// A flat wall across the case between two points of its profile.
-    fn wall(&mut self, a: (f32, f32), b: (f32, f32), color: [f32; 3], uv: Option<[[f32; 2]; 2]>) {
+    /// A flat wall across the case between two points of its profile, printed with the ink between two texture heights.
+    fn wall(&mut self, a: (f32, f32), b: (f32, f32), color: [f32; 3], v: Option<[f32; 2]>) {
         let (nz, ny) = outward(a, b, centroid(&profile()));
-        let kind = if uv.is_some() { KIND_PANEL } else { KIND_PLAIN };
-        let [top, bottom] = uv.unwrap_or_default();
+        let kind = if v.is_some() { KIND_PANEL } else { KIND_PLAIN };
+        let [top, bottom] = v.unwrap_or_default();
         let mut corner = |x: f32, (z, y): (f32, f32), uv: [f32; 2]| self.vertex([x, y, z], [0.0, ny, nz], color, uv, [kind, 0.2, 0.0, 0.9]);
         // Seen from behind, the left of the plate is the right of the machine.
         let corners = [
-            corner(PANEL_HALF_W, a, [0.0, top[1]]),
-            corner(-PANEL_HALF_W, a, [1.0, top[1]]),
-            corner(-PANEL_HALF_W, b, [1.0, bottom[1]]),
-            corner(PANEL_HALF_W, b, [0.0, bottom[1]]),
+            corner(PANEL_HALF_W, a, [0.0, top]),
+            corner(-PANEL_HALF_W, a, [1.0, top]),
+            corner(-PANEL_HALF_W, b, [1.0, bottom]),
+            corner(PANEL_HALF_W, b, [0.0, bottom]),
         ];
         self.quad(corners[0], corners[1], corners[2], corners[3]);
     }
@@ -324,7 +324,7 @@ impl Builder {
         self.wall(front_foot, front_base, base, None);
         self.wall(front_base, rear_base, base, None);
         self.wall(rear_base, rear_foot, base, None);
-        self.wall(rear_top, rear_foot, cream, Some([panel_uv(0.0, PANEL_HALF_D), [0.0, 1.0]]));
+        self.wall(rear_top, rear_foot, cream, Some([panel_uv(0.0, PANEL_HALF_D)[1], 1.0]));
 
         // Side panels, set back along the bottom of the rear.
         let mut side = profile();

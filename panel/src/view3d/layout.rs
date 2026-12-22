@@ -31,11 +31,16 @@ pub const FEET_HEIGHT: f32 = 6.0;
 /// Height of the jack plate, square to the top panel.
 pub const REAR_PLATE: f32 = 74.0 * UNITS_PER_MM;
 
+/// From the table's (front, up) to the top panel's (z, y).
+pub fn from_table(front: f32, up: f32) -> (f32, f32) {
+    let (sin, cos) = PANEL_SLOPE.sin_cos();
+    (front * cos - up * sin, front * sin + up * cos)
+}
+
 /// The (z, y) of a point given in millimetres in front of the rear top edge and above the base.
 pub fn from_base(forward: f32, height: f32) -> (f32, f32) {
-    let (sin, cos) = PANEL_SLOPE.sin_cos();
-    let drop = height - REAR_HEIGHT;
-    (UNITS_PER_MM * (forward * cos - drop * sin) - PANEL_HALF_D, UNITS_PER_MM * (forward * sin + drop * cos))
+    let (z, y) = from_table(forward, height - REAR_HEIGHT);
+    (UNITS_PER_MM * z - PANEL_HALF_D, UNITS_PER_MM * y)
 }
 
 /// The case seen from the side, as (z, y): rear top edge, front top edge, foot of the front face, front and

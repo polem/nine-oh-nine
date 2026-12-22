@@ -69,6 +69,11 @@ impl Panel {
     }
 
     fn on_mouse_move(&mut self, event: &MouseMoveEvent, window: &mut Window, cx: &mut Context<Self>) {
+        // gpui reports no release outside the window.
+        if !event.dragging() {
+            self.drag = None;
+            self.orbit = None;
+        }
         if let Some(orbit) = &mut self.orbit {
             orbit.moved(&mut self.camera, coordinates(event.position), extent(window.viewport_size()));
             cx.notify();
@@ -90,7 +95,10 @@ impl Panel {
             div()
                 .absolute()
                 .left(px((hint.anchor.0 - HINT_WIDTH * 0.5).clamp(HINT_MARGIN, max_x)))
-                .bottom(px(height - hint.anchor.1 + HINT_MARGIN))
+                .map(|popover| match hint.above {
+                    true => popover.bottom(px(height - hint.anchor.1 + HINT_MARGIN)),
+                    false => popover.top(px(hint.anchor.1 + HINT_MARGIN)),
+                })
                 .w(px(HINT_WIDTH))
                 .p_3()
                 .flex()

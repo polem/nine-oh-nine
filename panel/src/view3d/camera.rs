@@ -1,9 +1,9 @@
 //! The camera orbiting the machine, and the rays it casts through the image.
 
 use super::gpu::dot;
-use super::layout::{DEVICE_HALF_W, IMAGE_HEIGHT, IMAGE_WIDTH, PANEL_SLOPE, WORLD_WIDTH, profile};
+use super::layout::{DEVICE_HALF_W, IMAGE_HEIGHT, IMAGE_WIDTH, PANEL_SLOPE, WORLD_WIDTH, from_table, profile};
 
-pub const FOV_Y: f32 = std::f32::consts::FRAC_PI_6;
+pub(super) const FOV_Y: f32 = std::f32::consts::FRAC_PI_6;
 /// Lower, the horizon would come into the frame.
 const MAX_TILT: f32 = 1.25;
 const RADIANS_PER_PIXEL: f32 = 0.006;
@@ -35,7 +35,7 @@ fn half_extent() -> (f32, f32) {
 
 impl Camera {
     /// Follows a pointer drag, in image pixels, as if it held the machine.
-    pub fn orbit(&mut self, dx: f32, dy: f32) {
+    pub(crate) fn orbit(&mut self, dx: f32, dy: f32) {
         self.turn -= dx * RADIANS_PER_PIXEL;
         self.tilt = (self.tilt - dy * RADIANS_PER_PIXEL).clamp(0.0, MAX_TILT);
     }
@@ -44,9 +44,10 @@ impl Camera {
     fn axes(&self) -> [[f32; 3]; 3] {
         let (turn_sin, turn_cos) = self.turn.sin_cos();
         let (tilt_sin, tilt_cos) = self.tilt.sin_cos();
-        let (slope_sin, slope_cos) = PANEL_SLOPE.sin_cos();
-        // From the table's frame to the top panel's.
-        let level = |[x, up, front]: [f32; 3]| [x, up * slope_cos + front * slope_sin, front * slope_cos - up * slope_sin];
+        let level = |[x, up, front]: [f32; 3]| {
+            let (z, y) = from_table(front, up);
+            [x, y, z]
+        };
         [
             level([turn_cos, 0.0, -turn_sin]),
             level([-tilt_cos * turn_sin, tilt_sin, -tilt_cos * turn_cos]),
@@ -54,12 +55,12 @@ impl Camera {
         ]
     }
 
-    pub fn up(&self) -> [f32; 3] {
+    pub(super) fn up(&self) -> [f32; 3] {
         self.axes()[1]
     }
 
     /// As close as the overhead view, or as far as it takes to keep the whole machine in the frame.
-    pub fn eye(&self) -> [f32; 3] {
+    pub(super) fn eye(&self) -> [f32; 3] {
         let [right, up, back] = self.axes();
         let (half_x, half_y) = half_extent();
         let mut distance = WORLD_WIDTH * 0.5 / half_x;
@@ -74,7 +75,7 @@ impl Camera {
     }
 
     /// The ray through a point of the image.
-    pub fn ray(&self, x: f32, y: f32) -> Ray {
+    pub(crate) fn ray(&self, x: f32, y: f32) -> Ray {
         let [right, up, back] = self.axes();
         let (half_x, half_y) = half_extent();
         let across = (x / IMAGE_WIDTH as f32 * 2.0 - 1.0) * half_x;
@@ -83,7 +84,7 @@ impl Camera {
     }
 
     /// Where a world point lands in the image.
-    pub fn project(&self, point: [f32; 3]) -> (f32, f32) {
+    pub(crate) fn project(&self, point: [f32; 3]) -> (f32, f32) {
         let [right, up, back] = self.axes();
         let (half_x, half_y) = half_extent();
         let depth = dot(self.eye(), back) - dot(point, back);

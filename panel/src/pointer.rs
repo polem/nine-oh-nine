@@ -11,6 +11,8 @@ use crate::view3d::layout::{self, Hit, IMAGE_HEIGHT, IMAGE_WIDTH, KEYS, KnobTarg
 /// Pixels of vertical drag for a full knob turn.
 const DRAG_PIXELS: f32 = 160.0;
 const HINT_DELAY: Duration = Duration::from_millis(500);
+/// Room the tallest hint needs, in window pixels.
+const HINT_ROOM: f32 = 180.0;
 
 /// Where the letterboxed image sits in the window: left, top and scale.
 pub fn placement(width: f32, height: f32) -> (f32, f32, f32) {
@@ -95,8 +97,10 @@ pub struct Hint {
     pub title: &'static str,
     pub text: &'static str,
     pub sustain: Option<&'static str>,
-    /// Top centre of the key, in window pixels.
+    /// Middle of the key's edge the hint opens from, in window pixels.
     pub anchor: (f32, f32),
+    /// Whether the hint opens above the key, or under it for lack of room.
+    pub above: bool,
 }
 
 /// The hint of the key under the pointer, or else of the one held down.
@@ -112,11 +116,13 @@ pub fn hint(camera: &Camera, hover: &Hover, operator: &Operator, running: bool, 
     let corners = [(-0.5, -0.5), (0.5, -0.5), (-0.5, 0.5), (0.5, 0.5)]
         .map(|(x, z)| camera.project([spec.center.0 + x * spec.width, spec.height, spec.center.1 + z * spec.depth]));
     let x = corners.iter().map(|corner| corner.0).sum::<f32>() / 4.0;
-    let y = corners.iter().map(|corner| corner.1).fold(f32::INFINITY, f32::min);
-    let anchor = (left + x * scale, top + y * scale);
+    let key_top = top + corners.iter().map(|corner| corner.1).fold(f32::INFINITY, f32::min) * scale;
+    let key_bottom = top + corners.iter().map(|corner| corner.1).fold(f32::NEG_INFINITY, f32::max) * scale;
+    let above = key_top >= HINT_ROOM;
+    let anchor = (left + x * scale, if above { key_top } else { key_bottom });
     let sustain = (!matches!(key, Key::Pattern(_) | Key::Main(_)))
         .then_some("Click: stays down for one combination.\nHold keyboard Shift and click: stays down until you release it.");
-    Some(Hint { title, text, sustain, anchor })
+    Some(Hint { title, text, sustain, anchor, above })
 }
 
 /// Title and next step for the keys whose effect depends on another key or on the mode.
@@ -149,6 +155,8 @@ fn key_hint(key: Key, mode: Mode, running: bool) -> Option<(&'static str, &'stat
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
+
     use super::*;
 
     #[test]
@@ -158,5 +166,16 @@ mod tests {
         let position = (128.0 + 176.0 * 1.6, 737.0 * 1.6);
 
         assert_eq!(hit(&Camera::default(), position, (2560.0, 1440.0)), Some(Hit::Key(select)));
+    }
+
+    #[test]
+    fn a_hint_opens_under_its_key_when_a_small_window_has_no_room_above() {
+        let mut operator = Operator::new(Arc::new(Shared::default()));
+        operator.press(Key::InstrumentSelect, false);
+        let mut from_behind = Camera::default();
+        from_behind.orbit(std::f32::consts::PI / 0.006, 0.0);
+        let above = |camera: &Camera| hint(camera, &Hover::default(), &operator, true, (960.0, 600.0)).unwrap().above;
+
+        assert_eq!((above(&Camera::default()), above(&from_behind)), (true, false));
     }
 }
