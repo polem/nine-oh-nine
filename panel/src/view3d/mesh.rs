@@ -260,7 +260,7 @@ fn knob_pointer(origin: (f32, f32), position: f32, radius: f32) -> ((f32, f32), 
 impl Builder {
     fn knob(&mut self, center: (f32, f32), big: bool, position: f32) {
         let r = knob_radius(big);
-        let body_h = if big { 27.0 } else { 21.0 };
+        let body_h = knob_height(big);
         let skirt_h = if big { 4.2 } else { 3.2 };
         let skirt_r = r + if big { 2.6 } else { 1.8 };
         let faces = 72usize;
@@ -434,7 +434,7 @@ pub fn build(state: &ViewState) -> Mesh {
     let mut b = Builder::new();
 
     // Studio table. The shader paints the backdrop and its contact shadow.
-    b.top_quad(-1800.0, 1800.0, -1400.0, 1400.0, BODY_BOTTOM, [1.0, 1.0, 1.0], [KIND_STAGE, 0.0, 0.0, 1.0]);
+    b.top_quad(-12000.0, 12000.0, -12000.0, 12000.0, BODY_BOTTOM, [1.0, 1.0, 1.0], [KIND_STAGE, 0.0, 0.0, 1.0]);
 
     // Cream metal chassis with the printed top panel.
     b.rounded_box(

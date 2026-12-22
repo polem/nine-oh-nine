@@ -1,5 +1,6 @@
-//! A real-time 3D view of the TR-909 seen from a fixed overhead camera.
+//! A real-time 3D view of the TR-909, seen from above or from an orbiting camera.
 
+pub mod camera;
 pub mod layout;
 
 mod decal;
@@ -7,6 +8,7 @@ mod gpu;
 mod mesh;
 
 use crate::operation::{Led, Operator};
+use camera::Camera;
 use gpu::Renderer;
 use layout::{IMAGE_HEIGHT, IMAGE_WIDTH, KEYS, KNOBS, KnobTarget, SCALES};
 
@@ -28,10 +30,11 @@ pub struct ViewState {
     pub scale_row: usize,
     pub instrument_group: Option<usize>,
     pub display: String,
+    pub camera: Camera,
 }
 
 impl ViewState {
-    pub fn new(operator: &Operator, knob_position: impl Fn(KnobTarget) -> f32) -> Self {
+    pub fn new(operator: &Operator, camera: Camera, knob_position: impl Fn(KnobTarget) -> f32) -> Self {
         let scale = operator.scale();
         Self {
             knobs: KNOBS.iter().map(|spec| knob_position(spec.target)).collect(),
@@ -39,6 +42,7 @@ impl ViewState {
             scale_row: SCALES.iter().position(|(candidate, _, _)| *candidate == scale).unwrap_or(3),
             instrument_group: operator.instrument_group(),
             display: operator.display(),
+            camera,
         }
     }
 }
@@ -53,7 +57,7 @@ impl View3d {
         Self { renderer: Renderer::new(order), state: None }
     }
 
-    /// The new [`FRAME_WIDTH`]×[`FRAME_HEIGHT`] frame when the instrument changed; the overhead view itself never moves.
+    /// The new [`FRAME_WIDTH`]×[`FRAME_HEIGHT`] frame when the instrument or the camera moved.
     pub fn frame(&mut self, state: ViewState) -> Option<Vec<u8>> {
         if self.state.as_ref() == Some(&state) {
             return None;

@@ -17,6 +17,7 @@ use wgpu::{
 
 use super::decal;
 use super::mesh::{self, Vertex};
+use super::camera::{Camera, FOV_Y};
 use super::{FRAME_HEIGHT, FRAME_WIDTH, PixelOrder, ViewState};
 
 /// gpui reads `RenderImage` pixels as BGRA.
@@ -71,7 +72,7 @@ fn cross(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
     [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
 }
 
-fn dot(a: [f32; 3], b: [f32; 3]) -> f32 {
+pub(super) fn dot(a: [f32; 3], b: [f32; 3]) -> f32 {
     a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
 }
 
@@ -106,13 +107,11 @@ fn orthographic(left: f32, right: f32, bottom: f32, top: f32, near: f32, far: f3
     ])
 }
 
-fn globals() -> Globals {
+fn globals(camera: &Camera) -> Globals {
     let aspect = FRAME_WIDTH as f32 / FRAME_HEIGHT as f32;
-    // A 30° lens 1791 units above the panel shows 960 units of depth: one world unit is 0.9375
-    // logical pixels, with just enough perspective to give height to the controls.
-    let eye = [0.0, 480.0 / (15.0_f32.to_radians()).tan(), 0.001];
-    let view = look_at(eye, [0.0, 0.0, 0.0], [0.0, 0.0, -1.0]);
-    let projection = perspective(30.0_f32.to_radians(), aspect, 50.0, 4000.0);
+    let eye = camera.eye();
+    let view = look_at(eye, [0.0; 3], camera.up());
+    let projection = perspective(FOV_Y, aspect, 200.0, 16000.0);
     let view_proj = projection.mul(view);
 
     let key_dir = normalize([-0.45, 0.8, -0.42]);
@@ -200,6 +199,7 @@ pub struct Renderer {
     display_texture: wgpu::Texture,
     shadow_view: TextureView,
     targets: Targets,
+    globals_buffer: wgpu::Buffer,
     vertex_buffer: wgpu::Buffer,
     index_buffer: wgpu::Buffer,
     panel_group: Option<usize>,
@@ -337,7 +337,6 @@ impl Renderer {
         });
 
         let globals_buffer = device.create_buffer(&BufferDescriptor { label: Some("tr909-globals"), size: std::mem::size_of::<Globals>() as u64, usage: BufferUsages::UNIFORM | BufferUsages::COPY_DST, mapped_at_creation: false });
-        queue.write_buffer(&globals_buffer, 0, bytemuck::bytes_of(&globals()));
 
         let panel_texture = texture(&device, "tr909-panel-ink", decal::TEX_WIDTH, decal::TEX_HEIGHT, INK_FORMAT, 1, TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST);
         let display_texture = texture(&device, "tr909-display", decal::DISPLAY_WIDTH, decal::DISPLAY_HEIGHT, INK_FORMAT, 1, TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST);
@@ -400,6 +399,7 @@ impl Renderer {
             display_texture,
             shadow_view,
             targets,
+            globals_buffer,
             vertex_buffer,
             index_buffer,
             panel_group: None,
@@ -450,7 +450,7 @@ impl Renderer {
         }
         self.queue.write_buffer(&self.vertex_buffer, 0, vertex_bytes);
         self.queue.write_buffer(&self.index_buffer, 0, index_bytes);
-        // Globals are static for the fixed camera, uploaded once at creation.
+        self.queue.write_buffer(&self.globals_buffer, 0, bytemuck::bytes_of(&globals(&state.camera)));
 
         let mut encoder = self.device.create_command_encoder(&CommandEncoderDescriptor { label: Some("tr909-frame") });
 

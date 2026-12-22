@@ -5,7 +5,8 @@ use std::time::{Duration, Instant};
 use tr909::machine::{Mode, Shared, TEMPO_RANGE};
 
 use crate::operation::{Key, Operator};
-use crate::view3d::layout::{self, Hit, IMAGE_HEIGHT, IMAGE_SCALE, IMAGE_WIDTH, KEYS, KnobTarget, image_to_world};
+use crate::view3d::camera::Camera;
+use crate::view3d::layout::{self, Hit, IMAGE_HEIGHT, IMAGE_WIDTH, KEYS, KnobTarget};
 
 /// Pixels of vertical drag for a full knob turn.
 const DRAG_PIXELS: f32 = 160.0;
@@ -18,7 +19,7 @@ pub fn placement(width: f32, height: f32) -> (f32, f32, f32) {
 }
 
 /// The control under a window position, honouring the image's letterboxing.
-pub fn hit((x, y): (f32, f32), (width, height): (f32, f32)) -> Option<Hit> {
+pub fn hit(camera: &Camera, (x, y): (f32, f32), (width, height): (f32, f32)) -> Option<Hit> {
     let (left, top, scale) = placement(width, height);
     if scale <= 0.0 {
         return None;
@@ -28,8 +29,7 @@ pub fn hit((x, y): (f32, f32), (width, height): (f32, f32)) -> Option<Hit> {
     if x < 0.0 || y < 0.0 || x > IMAGE_WIDTH as f32 || y > IMAGE_HEIGHT as f32 {
         return None;
     }
-    let (world_x, world_z) = image_to_world(x, y);
-    layout::hit_test(world_x, world_z)
+    layout::hit_test(&camera.ray(x, y))
 }
 
 pub fn knob_position(shared: &Shared, target: KnobTarget) -> f32 {
@@ -64,6 +64,17 @@ impl Drag {
     }
 }
 
+/// The machine held by the pointer, at its last position.
+pub struct Orbit(pub (f32, f32));
+
+impl Orbit {
+    pub fn moved(&mut self, camera: &mut Camera, position: (f32, f32), viewport: (f32, f32)) {
+        let (_, _, scale) = placement(viewport.0, viewport.1);
+        camera.orbit((position.0 - self.0.0) / scale, (position.1 - self.0.1) / scale);
+        self.0 = position;
+    }
+}
+
 /// The key under the pointer, and since when.
 #[derive(Default)]
 pub struct Hover(Option<(usize, Instant)>);
@@ -89,7 +100,7 @@ pub struct Hint {
 }
 
 /// The hint of the key under the pointer, or else of the one held down.
-pub fn hint(hover: &Hover, operator: &Operator, running: bool, (width, height): (f32, f32)) -> Option<Hint> {
+pub fn hint(camera: &Camera, hover: &Hover, operator: &Operator, running: bool, (width, height): (f32, f32)) -> Option<Hint> {
     let hovered = hover.0.filter(|(_, since)| since.elapsed() >= HINT_DELAY).map(|(index, _)| KEYS[index].key);
     let hint = |key| key_hint(key, operator.mode(), running);
     // A main key completes the combination of the held key, whose hint then matters more.
@@ -98,10 +109,11 @@ pub fn hint(hover: &Hover, operator: &Operator, running: bool, (width, height): 
     let (title, text) = hint(key)?;
     let spec = KEYS.iter().find(|spec| spec.key == key)?;
     let (left, top, scale) = placement(width, height);
-    let anchor = (
-        left + (spec.center.0 * IMAGE_SCALE + IMAGE_WIDTH as f32 * 0.5) * scale,
-        top + ((spec.center.1 - spec.depth * 0.5) * IMAGE_SCALE + IMAGE_HEIGHT as f32 * 0.5) * scale,
-    );
+    let corners = [(-0.5, -0.5), (0.5, -0.5), (-0.5, 0.5), (0.5, 0.5)]
+        .map(|(x, z)| camera.project([spec.center.0 + x * spec.width, spec.height, spec.center.1 + z * spec.depth]));
+    let x = corners.iter().map(|corner| corner.0).sum::<f32>() / 4.0;
+    let y = corners.iter().map(|corner| corner.1).fold(f32::INFINITY, f32::min);
+    let anchor = (left + x * scale, top + y * scale);
     let sustain = (!matches!(key, Key::Pattern(_) | Key::Main(_)))
         .then_some("Click: stays down for one combination.\nHold keyboard Shift and click: stays down until you release it.");
     Some(Hint { title, text, sustain, anchor })
@@ -145,6 +157,6 @@ mod tests {
         // At 2560×1440 the image is 2304×1440, 128 px from the left edge.
         let position = (128.0 + 176.0 * 1.6, 737.0 * 1.6);
 
-        assert_eq!(hit(position, (2560.0, 1440.0)), Some(Hit::Key(select)));
+        assert_eq!(hit(&Camera::default(), position, (2560.0, 1440.0)), Some(Hit::Key(select)));
     }
 }

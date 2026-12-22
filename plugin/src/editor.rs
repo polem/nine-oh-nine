@@ -1,14 +1,15 @@
-//! The editor: the app's overhead 3D view of the machine, in an egui window.
+//! The editor: the app's 3D view of the machine, in an egui window.
 
 use std::sync::Arc;
 
 use nih_plug::prelude::*;
 use nih_plug_egui::egui::{
-    self, Align2, Color32, ColorImage, Id, Pos2, Rect, RichText, TextureFilter, TextureHandle, TextureOptions, Vec2,
+    self, Align2, Color32, ColorImage, Id, PointerButton, Pos2, Rect, RichText, TextureFilter, TextureHandle, TextureOptions, Vec2,
 };
 use nih_plug_egui::{EguiState, create_egui_editor};
 use tr909_panel::operation::Operator;
-use tr909_panel::pointer::{self, Drag, Hover, knob_position, placement, set_knob};
+use tr909_panel::pointer::{self, Drag, Hover, Orbit, knob_position, placement, set_knob};
+use tr909_panel::view3d::camera::Camera;
 use tr909_panel::view3d::layout::{Hit, IMAGE_HEIGHT, IMAGE_WIDTH, KEYS, KNOBS, KnobTarget};
 use tr909_panel::view3d::{FRAME_HEIGHT, FRAME_WIDTH, PixelOrder, View3d, ViewState};
 
@@ -24,6 +25,8 @@ struct Front {
     params: Arc<Tr909Params>,
     operator: Operator,
     drag: Option<Drag>,
+    orbit: Option<Orbit>,
+    camera: Camera,
     hover: Hover,
     /// Made when the window opens: hosts create the editor object even to scan the plugin.
     view: Option<View3d>,
@@ -32,12 +35,13 @@ struct Front {
 
 pub fn create(params: Arc<Tr909Params>) -> Option<Box<dyn Editor>> {
     let operator = Operator::new(params.shared.clone());
-    let front = Front { params, operator, drag: None, hover: Hover::default(), view: None, texture: None };
+    let front = Front { params, operator, drag: None, orbit: None, camera: Camera::default(), hover: Hover::default(), view: None, texture: None };
     create_egui_editor(
         EguiState::from_size(SIZE.0, SIZE.1),
         front,
         |_, front| {
             front.drag = None;
+            front.orbit = None;
             front.texture = None;
             front.view = Some(View3d::new(PixelOrder::Rgba));
         },
@@ -60,7 +64,7 @@ impl Front {
         let size = ctx.screen_rect().size();
         self.point(ctx, setter, (size.x, size.y));
 
-        let state = ViewState::new(&self.operator, |target| self.position(target));
+        let state = ViewState::new(&self.operator, self.camera, |target| self.position(target));
         if let Some(pixels) = self.view.as_mut().and_then(|view| view.frame(state)) {
             let image = ColorImage::from_rgba_premultiplied([FRAME_WIDTH as usize, FRAME_HEIGHT as usize], &pixels);
             match &mut self.texture {
@@ -78,8 +82,10 @@ impl Front {
     }
 
     fn point(&mut self, ctx: &egui::Context, setter: &ParamSetter, viewport: (f32, f32)) {
-        let (position, pressed, down, shift) = ctx.input(|input| {
-            (input.pointer.latest_pos(), input.pointer.primary_pressed(), input.pointer.primary_down(), input.modifiers.shift)
+        let (position, pressed, down, double_clicked, shift) = ctx.input(|input| {
+            let pointer = &input.pointer;
+            let double_clicked = pointer.button_double_clicked(PointerButton::Primary);
+            (pointer.latest_pos(), pointer.primary_pressed(), pointer.primary_down(), double_clicked, input.modifiers.shift)
         });
         if !shift {
             self.operator.release();
@@ -100,8 +106,18 @@ impl Front {
             }
             return;
         }
-        let hit = pointer::hit((position.x, position.y), viewport);
+        if !down {
+            self.orbit = None;
+        }
+        if let Some(orbit) = &mut self.orbit {
+            orbit.moved(&mut self.camera, (position.x, position.y), viewport);
+            return;
+        }
+        let hit = pointer::hit(&self.camera, (position.x, position.y), viewport);
         self.hover.moved(hit);
+        if double_clicked && hit.is_none() {
+            self.camera = Camera::default();
+        }
         if !pressed {
             return;
         }
@@ -114,12 +130,13 @@ impl Front {
                 self.drag = Some(Drag { target, start_y: position.y, start_position: self.position(target) });
             }
             Some(Hit::Key(index)) => self.operator.press(KEYS[index].key, shift),
+            None if down => self.orbit = Some(Orbit((position.x, position.y))),
             _ => {}
         }
     }
 
     fn popover(&self, ctx: &egui::Context, viewport: (f32, f32)) {
-        let Some(hint) = pointer::hint(&self.hover, &self.operator, self.params.shared.running(), viewport) else { return };
+        let Some(hint) = pointer::hint(&self.camera, &self.hover, &self.operator, self.params.shared.running(), viewport) else { return };
         let half = HINT_WIDTH * 0.5 + HINT_MARGIN;
         let x = hint.anchor.0.clamp(half, viewport.0 - half);
         egui::Area::new(Id::new("hint"))

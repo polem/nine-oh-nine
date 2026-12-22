@@ -10,7 +10,7 @@ Documentation: https://polem.github.io/nine-oh-nine/ (sources in `docs/`, `npm r
 
 - `src/`: the voices and the machine.
 - `panel/`: the front panel's 3D view and key logic, shared by the app and the plugin.
-- `app/`: overhead 3D view of the front panel with the step sequencer, control pipe and MIDI input.
+- `app/`: 3D view of the front panel with the step sequencer, control pipe and MIDI input.
 - `plugin/`: CLAP, VST3 and AUv2 instrument (`docs/plugin.md`).
 
 The hi-hat and cymbal voices need dumps of the original sample ROMs in `~/.tr909/roms/{hihat,crash,ride}.bin`.

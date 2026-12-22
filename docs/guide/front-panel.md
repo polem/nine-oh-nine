@@ -3,6 +3,13 @@
 The panel follows the original's Owner's Manual. Most keys do different things depending on the mode, and many work
 in combination with another key.
 
+## Look around the machine
+
+Drag from any empty part of the panel, or from the table around it, to turn and tilt the machine. Every key and knob
+still works from any angle. Double-click an empty part to return to the view from above.
+
+![The machine seen from the front, tilted back, with its wooden sides visible.](./images/tilted.webp)
+
 ## Hold a key with the mouse
 
 On the original you hold one key while pressing another. With a mouse there are two ways to do it:

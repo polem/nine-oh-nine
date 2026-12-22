@@ -2,14 +2,13 @@
 
 use std::sync::LazyLock;
 
+use super::camera::Ray;
 use crate::operation::Key;
 
-/// The camera looks straight down and shows this much of the table, at 1440×900 logical pixels.
+/// Seen from above, the image shows this much of the table, at 1440×900 logical pixels.
 pub const WORLD_WIDTH: f32 = 1536.0;
 pub const IMAGE_WIDTH: u32 = 1440;
 pub const IMAGE_HEIGHT: u32 = 900;
-/// Logical image pixels per world unit at panel height.
-pub const IMAGE_SCALE: f32 = IMAGE_WIDTH as f32 / WORLD_WIDTH;
 
 /// Top-left of the printed content, matching the 1210×767 design canvas.
 pub const X0: f32 = -605.0;
@@ -30,10 +29,6 @@ pub const SMALL_PITCH: f32 = 35.0;
 
 pub fn at(x: f32, z: f32) -> (f32, f32) {
     (X0 + x, Z0 + z)
-}
-
-pub fn image_to_world(x: f32, y: f32) -> (f32, f32) {
-    ((x - IMAGE_WIDTH as f32 * 0.5) / IMAGE_SCALE, (y - IMAGE_HEIGHT as f32 * 0.5) / IMAGE_SCALE)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -89,6 +84,10 @@ pub static KNOBS: LazyLock<Vec<KnobSpec>> = LazyLock::new(|| {
 
 pub fn knob_radius(big: bool) -> f32 {
     if big { 34.0 } else { 18.5 }
+}
+
+pub fn knob_height(big: bool) -> f32 {
+    if big { 27.0 } else { 21.0 }
 }
 
 pub fn knob_tick_count(big: bool) -> usize {
@@ -294,48 +293,93 @@ pub enum Hit {
     Key(usize),
 }
 
-/// Hit-testing uses the panel plane: the camera is straight down and the controls stand close
-/// to the panel, so their bases are within a hair of their tops.
-pub fn hit_test(x: f32, z: f32) -> Option<Hit> {
-    for (index, key) in KEYS.iter().enumerate() {
-        if (x - key.center.0).abs() <= key.width * 0.5 + 1.0 && (z - key.center.1).abs() <= key.depth * 0.5 + 1.0 {
-            return Some(Hit::Key(index));
-        }
+/// Span of a ray inside `min..max` along one axis, as distances from its origin.
+fn slab(origin: f32, direction: f32, min: f32, max: f32) -> (f32, f32) {
+    if direction == 0.0 {
+        return if (min..=max).contains(&origin) { (f32::NEG_INFINITY, f32::INFINITY) } else { (f32::INFINITY, f32::NEG_INFINITY) };
     }
-    for (index, knob) in KNOBS.iter().enumerate().rev() {
-        let radius = knob_radius(knob.big) + 5.0;
-        let dx = x - knob.center.0;
-        let dz = z - knob.center.1;
-        if dx * dx + dz * dz <= radius * radius {
-            return Some(Hit::Knob(index));
-        }
-    }
-    None
+    let (a, b) = ((min - origin) / direction, (max - origin) / direction);
+    (a.min(b), a.max(b))
+}
+
+/// Distance at which a ray enters a key's box or a knob's cylinder.
+fn enter(spans: impl IntoIterator<Item = (f32, f32)>) -> Option<f32> {
+    let (near, far) = spans.into_iter().fold((f32::NEG_INFINITY, f32::INFINITY), |(near, far), span| (near.max(span.0), far.min(span.1)));
+    (near <= far).then_some(near)
+}
+
+fn enter_key(ray: &Ray, key: &KeySpec) -> Option<f32> {
+    let (half_w, half_d) = (key.width * 0.5 + 1.0, key.depth * 0.5 + 1.0);
+    enter([
+        slab(ray.origin[0], ray.direction[0], key.center.0 - half_w, key.center.0 + half_w),
+        slab(ray.origin[1], ray.direction[1], 0.0, key.height),
+        slab(ray.origin[2], ray.direction[2], key.center.1 - half_d, key.center.1 + half_d),
+    ])
+}
+
+fn enter_knob(ray: &Ray, knob: &KnobSpec) -> Option<f32> {
+    let radius = knob_radius(knob.big) + 5.0;
+    let (x, z) = (ray.origin[0] - knob.center.0, ray.origin[2] - knob.center.1);
+    let (dx, dz) = (ray.direction[0], ray.direction[2]);
+    let a = dx * dx + dz * dz;
+    let c = x * x + z * z - radius * radius;
+    let around = if a == 0.0 {
+        (c <= 0.0).then_some((f32::NEG_INFINITY, f32::INFINITY))?
+    } else {
+        let b = x * dx + z * dz;
+        let root = b * b - a * c;
+        (root >= 0.0).then(|| ((-b - root.sqrt()) / a, (-b + root.sqrt()) / a))?
+    };
+    enter([around, slab(ray.origin[1], ray.direction[1], 0.0, knob_height(knob.big))])
+}
+
+/// The first control a ray meets.
+pub fn hit_test(ray: &Ray) -> Option<Hit> {
+    let keys = KEYS.iter().enumerate().filter_map(|(index, key)| Some((enter_key(ray, key)?, Hit::Key(index))));
+    let knobs = KNOBS.iter().enumerate().filter_map(|(index, knob)| Some((enter_knob(ray, knob)?, Hit::Knob(index))));
+    keys.chain(knobs).min_by(|a, b| a.0.total_cmp(&b.0)).map(|(_, hit)| hit)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::view3d::camera::Camera;
 
-    #[test]
-    fn every_control_centre_hits_itself() {
+    fn assert_every_control_is_hit_where_it_is_drawn(camera: Camera) {
         for (index, knob) in KNOBS.iter().enumerate() {
-            assert_eq!(hit_test(knob.center.0, knob.center.1), Some(Hit::Knob(index)), "knob {:?}", knob.target);
+            let (x, y) = camera.project([knob.center.0, knob_height(knob.big), knob.center.1]);
+            assert_eq!(hit_test(&camera.ray(x, y)), Some(Hit::Knob(index)), "knob {:?}", knob.target);
         }
         for (index, key) in KEYS.iter().enumerate() {
-            assert_eq!(hit_test(key.center.0, key.center.1), Some(Hit::Key(index)), "key {:?}", key.key);
+            let (x, y) = camera.project([key.center.0, key.height, key.center.1]);
+            assert_eq!(hit_test(&camera.ray(x, y)), Some(Hit::Key(index)), "key {:?}", key.key);
         }
     }
 
     #[test]
-    fn pointer_round_trips_through_the_overhead_camera() {
-        let knob = KNOBS.iter().find(|knob| knob.target == KnobTarget::Tempo).unwrap();
-        let image_x = IMAGE_WIDTH as f32 * 0.5 + knob.center.0 * IMAGE_SCALE;
-        let image_y = IMAGE_HEIGHT as f32 * 0.5 + knob.center.1 * IMAGE_SCALE;
-        let (world_x, world_z) = image_to_world(image_x, image_y);
-        assert!((world_x - knob.center.0).abs() < 0.001);
-        assert!((world_z - knob.center.1).abs() < 0.001);
-        assert_eq!(hit_test(world_x, world_z), Some(Hit::Knob(KNOBS.iter().position(|k| k.target == KnobTarget::Tempo).unwrap())));
-        assert_eq!(hit_test(-740.0, 450.0), None, "letterbox margin is not part of the device");
+    fn every_control_is_hit_where_it_is_drawn_from_above() {
+        assert_every_control_is_hit_where_it_is_drawn(Camera::default());
+    }
+
+    #[test]
+    fn every_control_is_hit_where_it_is_drawn_from_a_low_corner() {
+        let mut camera = Camera::default();
+        camera.orbit(120.0, -160.0);
+
+        assert_every_control_is_hit_where_it_is_drawn(camera);
+    }
+
+    #[test]
+    fn the_table_beside_the_machine_is_not_a_control() {
+        assert_eq!(hit_test(&Camera::default().ray(10.0, 880.0)), None);
+    }
+
+    #[test]
+    fn the_whole_machine_stays_in_the_image_from_a_low_corner() {
+        let mut camera = Camera::default();
+        camera.orbit(120.0, -1000.0);
+
+        let (x, y) = camera.project([-DEVICE_HALF_W, WOOD_TOP, PANEL_HALF_D]);
+        assert!((0.0..=IMAGE_WIDTH as f32).contains(&x) && (0.0..=IMAGE_HEIGHT as f32).contains(&y), "{x}, {y}");
     }
 }
