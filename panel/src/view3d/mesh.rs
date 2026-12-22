@@ -1,4 +1,4 @@
-//! Builds the machine out of real triangles: chassis, wood cheeks, knurled knobs, keycaps and LEDs.
+//! Builds the machine out of real triangles: case, connectors, knurled knobs, keycaps and LEDs.
 
 use std::f32::consts::TAU;
 
@@ -13,7 +13,6 @@ pub const KIND_PLAIN: f32 = 0.0;
 pub const KIND_PANEL: f32 = 1.0;
 pub const KIND_GLASS: f32 = 2.0;
 pub const KIND_STAGE: f32 = 3.0;
-pub const KIND_WOOD: f32 = 4.0;
 pub const KIND_GLOW: f32 = 5.0;
 
 #[repr(C)]
@@ -70,8 +69,46 @@ fn outline(cx: f32, cz: f32, hw: f32, hd: f32, r: f32, segments: usize) -> Vec<(
     points
 }
 
+/// The ink texture holds the top panel, then the jack plate under it.
 fn panel_uv(x: f32, z: f32) -> [f32; 2] {
-    [(x + PANEL_HALF_W) / (2.0 * PANEL_HALF_W), (z + PANEL_HALF_D) / (2.0 * PANEL_HALF_D)]
+    [(x + PANEL_HALF_W) / (2.0 * PANEL_HALF_W), (z + PANEL_HALF_D) / (2.0 * PANEL_HALF_D + REAR_PLATE)]
+}
+
+/// Moves every edge of a convex outline towards its centre.
+fn inset(outline: &[(f32, f32)], by: f32) -> Vec<(f32, f32)> {
+    let count = outline.len();
+    let center = centroid(outline);
+    let edge = |k: usize| {
+        let (a, b) = (outline[k % count], outline[(k + 1) % count]);
+        let (nx, ny) = outward(a, b, center);
+        (nx, ny, nx * a.0 + ny * a.1 - by)
+    };
+    (0..count)
+        .map(|k| {
+            let ((ax, ay, ad), (bx, by, bd)) = (edge(k + count - 1), edge(k));
+            let determinant = ax * by - ay * bx;
+            ((ad * by - ay * bd) / determinant, (ax * bd - ad * bx) / determinant)
+        })
+        .collect()
+}
+
+fn centroid(outline: &[(f32, f32)]) -> (f32, f32) {
+    let count = outline.len() as f32;
+    (outline.iter().map(|p| p.0).sum::<f32>() / count, outline.iter().map(|p| p.1).sum::<f32>() / count)
+}
+
+fn outward(a: (f32, f32), b: (f32, f32), center: (f32, f32)) -> (f32, f32) {
+    let (nx, ny) = (b.1 - a.1, a.0 - b.0);
+    let length = (nx * nx + ny * ny).sqrt() * if nx * (a.0 - center.0) + ny * (a.1 - center.1) < 0.0 { -1.0 } else { 1.0 };
+    (nx / length, ny / length)
+}
+
+fn circle(cx: f32, cy: f32, radius: f32) -> Vec<(f32, f32)> {
+    (0..28).map(|k| (TAU * k as f32 / 28.0).sin_cos()).map(|(sin, cos)| (cx + radius * cos, cy + radius * sin)).collect()
+}
+
+fn rectangle(x0: f32, y0: f32, x1: f32, y1: f32) -> [(f32, f32); 4] {
+    [(x0, y0), (x1, y0), (x1, y1), (x0, y1)]
 }
 
 struct Builder {
@@ -99,16 +136,6 @@ impl Builder {
     fn quad(&mut self, a: u32, b: u32, c: u32, d: u32) {
         self.tri(a, b, c);
         self.tri(a, c, d);
-    }
-
-    /// Flat quad facing up, used for the stage and thin printed details.
-    fn top_quad(&mut self, x0: f32, x1: f32, z0: f32, z1: f32, y: f32, color: [f32; 3], params: [f32; 4]) {
-        let (u1, v1) = ((x1 - x0) / (2.0 * PANEL_HALF_W), (z1 - z0) / (2.0 * PANEL_HALF_D));
-        let a = self.vertex([x0, y, z0], [0.0, 1.0, 0.0], color, [0.0, 0.0], params);
-        let b = self.vertex([x1, y, z0], [0.0, 1.0, 0.0], color, [u1, 0.0], params);
-        let c = self.vertex([x1, y, z1], [0.0, 1.0, 0.0], color, [u1, v1], params);
-        let d = self.vertex([x0, y, z1], [0.0, 1.0, 0.0], color, [0.0, v1], params);
-        self.quad(a, d, c, b);
     }
 
     /// Extruded rounded box with a beveled shoulder and an optionally domed top.
@@ -236,6 +263,130 @@ impl Builder {
             });
         }
         self.glow_indices.extend_from_slice(&[base, base + 3, base + 2, base, base + 2, base + 1]);
+    }
+
+    /// Extrudes a convex outline from depth `from` to a beveled cap at depth `to`. `place` maps the outline's
+    /// two coordinates and the depth to the world, and keeps axes at right angles.
+    fn prism(&mut self, outline: &[(f32, f32)], from: f32, to: f32, bevel: f32, place: impl Fn(f32, f32, f32) -> [f32; 3], color: [f32; 3], gloss: f32) {
+        let direction = |a: f32, b: f32, depth: f32| {
+            let (origin, end) = (place(0.0, 0.0, 0.0), place(a, b, depth));
+            norm(std::array::from_fn(|i| end[i] - origin[i]))
+        };
+        let outwards = (to - from).signum();
+        let center = centroid(outline);
+        let shoulder = to - bevel * outwards;
+        let cap = inset(outline, bevel);
+        let params = [KIND_PLAIN, gloss, 0.0, 0.9];
+        for k in 0..outline.len() {
+            let next = (k + 1) % outline.len();
+            let (a, b) = (outline[k], outline[next]);
+            let (nx, ny) = outward(a, b, center);
+            let mut face = |points: [[f32; 3]; 4], normal: [f32; 3]| {
+                let corners = points.map(|point| self.vertex(point, normal, color, [0.0, 0.0], params));
+                self.quad(corners[0], corners[1], corners[2], corners[3]);
+            };
+            face([place(a.0, a.1, from), place(b.0, b.1, from), place(b.0, b.1, shoulder), place(a.0, a.1, shoulder)], direction(nx, ny, 0.0));
+            if bevel > 0.0 {
+                let (c, d) = (cap[next], cap[k]);
+                face([place(a.0, a.1, shoulder), place(b.0, b.1, shoulder), place(c.0, c.1, to), place(d.0, d.1, to)], direction(nx, ny, outwards));
+            }
+        }
+        let normal = direction(0.0, 0.0, outwards);
+        let points: Vec<u32> = cap.iter().map(|p| self.vertex(place(p.0, p.1, to), normal, color, [0.0, 0.0], params)).collect();
+        for k in 1..points.len() - 1 {
+            self.tri(points[0], points[k], points[k + 1]);
+        }
+    }
+
+    /// A flat wall across the case between two points of its profile.
+    fn wall(&mut self, a: (f32, f32), b: (f32, f32), color: [f32; 3], uv: Option<[[f32; 2]; 2]>) {
+        let (nz, ny) = outward(a, b, centroid(&profile()));
+        let kind = if uv.is_some() { KIND_PANEL } else { KIND_PLAIN };
+        let [top, bottom] = uv.unwrap_or_default();
+        let mut corner = |x: f32, (z, y): (f32, f32), uv: [f32; 2]| self.vertex([x, y, z], [0.0, ny, nz], color, uv, [kind, 0.2, 0.0, 0.9]);
+        // Seen from behind, the left of the plate is the right of the machine.
+        let corners = [
+            corner(PANEL_HALF_W, a, [0.0, top[1]]),
+            corner(-PANEL_HALF_W, a, [1.0, top[1]]),
+            corner(-PANEL_HALF_W, b, [1.0, bottom[1]]),
+            corner(PANEL_HALF_W, b, [0.0, bottom[1]]),
+        ];
+        self.quad(corners[0], corners[1], corners[2], corners[3]);
+    }
+
+    fn case(&mut self) {
+        let cream = srgb(0xe8e6e0);
+        let base = srgb(0x6f7074);
+        let grey = srgb(0x66676c);
+        self.rounded_box(0.0, 0.0, PANEL_HALF_W, PANEL_HALF_D, 1.0, -6.0, 0.0, 3.2, 0.0, cream, scale_color(cream, 0.85), 0.2, 0.0, KIND_PANEL, 2);
+        let [rear_top, front_top, front_foot, front_base, rear_base, rear_foot] = profile();
+        self.wall(front_top, front_foot, cream, None);
+        self.wall(front_foot, front_base, base, None);
+        self.wall(front_base, rear_base, base, None);
+        self.wall(rear_base, rear_foot, base, None);
+        self.wall(rear_top, rear_foot, cream, Some([panel_uv(0.0, PANEL_HALF_D), [0.0, 1.0]]));
+
+        // Side panels, set back along the bottom of the rear.
+        let mut side = profile();
+        side[0].1 = SIDE_LIP;
+        side[1].1 = SIDE_LIP;
+        side[4] = from_base(197.0, 0.0);
+        side[5].1 = -52.0 * UNITS_PER_MM;
+        for sign in [-1.0_f32, 1.0] {
+            let place = |z: f32, y: f32, depth: f32| [sign * depth, y, z];
+            self.prism(&profile(), PANEL_HALF_W, PANEL_HALF_W + 8.0, 1.0, place, scale_color(grey, 0.7), 0.2);
+            self.prism(&side, PANEL_HALF_W, DEVICE_HALF_W, 2.5, place, grey, 0.25);
+            for forward in [35.0, 252.0] {
+                let ((z, y0), (_, y1)) = (from_base(forward, -FEET_HEIGHT), from_base(forward, 2.0));
+                self.cylinder(sign * 590.0, z, y0, y1, 40.0, srgb(0x1c1b1a), srgb(0x1c1b1a), 0.1, 0.0, 32);
+            }
+        }
+    }
+
+    fn connectors(&mut self) {
+        let plate = |x: f32, y: f32, depth: f32| [PANEL_HALF_W - x, -y, -PANEL_HALF_D - depth];
+        let black = srgb(0x1d1c1b);
+        let hole = srgb(0x060606);
+        let steel = srgb(0x6a665e);
+        let mut stud = |x: f32, y: f32, radius: f32, depth: f32, color: [f32; 3]| self.prism(&circle(x, y, radius), 0.0, depth, 0.8, plate, color, 0.5);
+        let sockets = MASTER_JACKS.iter().chain(&MULTI_JACKS).map(|&(_, x)| (x, JACK_ROW));
+        for (x, y) in sockets.chain(CONTROL_JACKS.map(|x| (x, CONTROL_ROW))) {
+            stud(x, y, 15.5, 3.5, black);
+            stud(x, y, 9.0, 3.9, hole);
+            stud(x + 1.5, y - 1.0, 2.6, 4.8, srgb(0x8a7448));
+        }
+        for x in DIN_SOCKETS {
+            stud(x, DIN_ROW, 21.0, 3.0, black);
+            stud(x, DIN_ROW, 17.0, 3.4, hole);
+            for pin in 0..5 {
+                let (sin, cos) = (std::f32::consts::FRAC_PI_4 * pin as f32).sin_cos();
+                stud(x + 10.0 * cos, DIN_ROW + 10.0 * sin, 1.7, 4.3, srgb(0xa8a49a));
+            }
+            stud(x - 31.0, DIN_ROW + 1.0, 8.5, 3.5, black);
+            stud(x + 31.0, DIN_ROW + 1.0, 8.5, 3.5, black);
+        }
+        for (x, y) in [
+            (62.0, 13.0), (56.0, 201.0), (317.5, 53.0), (542.0, 53.0), (754.0, 53.0), (377.0, 131.0), (502.5, 131.0),
+            (982.0, 87.0), (1189.5, 87.0),
+        ] {
+            stud(x, y, 7.5, 2.4, steel);
+        }
+        for bar in 0..5 {
+            let x = 886.0 + 14.3 * bar as f32;
+            self.prism(&rectangle(x - 2.4, 26.0, x + 2.4, 78.0), 0.0, 0.4, 0.0, plate, hole, 0.1);
+        }
+        // Cartridge slot, power switch and mains inlet.
+        self.prism(&rectangle(31.0, 25.0, 87.0, 188.0), 0.0, 1.6, 1.2, plate, black, 0.4);
+        self.prism(&rectangle(37.0, 31.0, 81.0, 182.0), 0.0, 1.9, 0.0, plate, hole, 0.1);
+        self.prism(&rectangle(1230.0, 60.0, 1288.0, 102.0), 0.0, 3.0, 1.2, plate, black, 0.4);
+        self.prism(&rectangle(1236.0, 66.0, 1259.0, 96.0), 0.0, 8.0, 2.0, plate, black, 0.6);
+        self.prism(&rectangle(1259.0, 66.0, 1282.0, 96.0), 0.0, 4.5, 1.0, plate, black, 0.6);
+        let inlet = [(1194.0, 163.0), (1222.0, 128.0), (1296.0, 128.0), (1324.0, 163.0), (1296.0, 198.0), (1222.0, 198.0)];
+        self.prism(&inlet, 0.0, 6.0, 2.0, plate, black, 0.5);
+        self.prism(&rectangle(1229.0, 142.0, 1289.0, 184.0), 0.0, 6.4, 0.0, plate, hole, 0.1);
+        for (x, y) in [(1243.0, 169.0), (1259.0, 155.0), (1275.0, 169.0)] {
+            self.prism(&rectangle(x - 2.0, y - 6.0, x + 2.0, y + 6.0), 0.0, 8.5, 0.6, plate, srgb(0xb5b1a6), 0.7);
+        }
     }
 
     fn finish(mut self) -> Mesh {
@@ -434,38 +585,17 @@ pub fn build(state: &ViewState) -> Mesh {
     let mut b = Builder::new();
 
     // Studio table. The shader paints the backdrop and its contact shadow.
-    b.top_quad(-12000.0, 12000.0, -12000.0, 12000.0, BODY_BOTTOM, [1.0, 1.0, 1.0], [KIND_STAGE, 0.0, 0.0, 1.0]);
+    let corner = |x: f32, forward: f32| {
+        let (z, y) = from_base(forward, -FEET_HEIGHT);
+        [x, y, z]
+    };
+    let far = 20_000.0;
+    let table = [corner(-far, -far), corner(-far, far), corner(far, far), corner(far, -far)]
+        .map(|point| b.vertex(point, [0.0, 1.0, 0.0], [1.0; 3], [0.0; 2], [KIND_STAGE, 0.0, 0.0, 1.0]));
+    b.quad(table[0], table[1], table[2], table[3]);
 
-    // Cream metal chassis with the printed top panel.
-    b.rounded_box(
-        0.0,
-        0.0,
-        PANEL_HALF_W,
-        PANEL_HALF_D,
-        15.0,
-        BODY_BOTTOM,
-        0.0,
-        3.2,
-        0.0,
-        srgb(0xe8e6e0),
-        srgb(0xa9a59b),
-        0.2,
-        0.0,
-        KIND_PANEL,
-        7,
-    );
-
-    // Solid walnut cheeks, a touch taller than the panel.
-    let wood = srgb(0xb08a6a);
-    for sign in [-1.0_f32, 1.0] {
-        let cx = sign * (PANEL_HALF_W + DEVICE_HALF_W) * 0.5;
-        let hw = (DEVICE_HALF_W - PANEL_HALF_W) * 0.5;
-        b.rounded_box(cx, 0.0, hw, PANEL_HALF_D, 9.0, BODY_BOTTOM - 6.0, WOOD_TOP, 4.0, 0.0, wood, srgb(0x5a3d29), 0.34, 0.0, KIND_WOOD, 7);
-        // Routed seam where the wood meets the metal.
-        let seam = srgb(0x2e1c12);
-        let sx = sign * (PANEL_HALF_W + 0.5);
-        b.top_quad(sx - 1.1, sx + 1.1, -PANEL_HALF_D + 4.0, PANEL_HALF_D - 4.0, WOOD_TOP - 0.25, seam, [KIND_PLAIN, 0.25, 0.0, 0.85]);
-    }
+    b.case();
+    b.connectors();
 
     // Display bezel and glass.
     let (dx, dz) = at(223.0, 494.4);

@@ -8,7 +8,12 @@ in combination with another key.
 Drag from any empty part of the panel, or from the table around it, to turn and tilt the machine. Every key and knob
 still works from any angle. Double-click an empty part to return to the view from above.
 
-![The machine seen from the front, tilted back, with its wooden sides visible.](./images/tilted.webp)
+![The machine seen from the front, with its sloping top panel and plain front edge.](./images/tilted.webp)
+
+The case follows the original's dimensions, 486 × 105 × 300 mm, and the connectors at the back are laid out from the
+photos in Roland's service notes. They are only there to look at; the [plugin](../plugin) has the individual outputs.
+
+![The back of the machine: cartridge slot, audio outputs, sync, tape and MIDI sockets, power switch and mains inlet.](./images/rear.webp)
 
 ## Hold a key with the mouse
 

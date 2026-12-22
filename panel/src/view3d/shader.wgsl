@@ -86,19 +86,6 @@ fn shadow_factor(world: vec3<f32>, normal: vec3<f32>) -> f32 {
     return lit / 25.0;
 }
 
-fn wood_color(world: vec3<f32>) -> vec3<f32> {
-    let warp = vnoise(vec2<f32>(world.x * 0.045, world.z * 0.012)) * 4.6
-        + vnoise(vec2<f32>(world.x * 0.17, world.z * 0.038)) * 0.9;
-    let broad = 0.5 + 0.5 * sin(world.x * 0.21 + warp + world.z * 0.011);
-    let fine = 0.5 + 0.5 * sin(world.x * 0.67 + warp * 2.4 + world.z * 0.028);
-    let pores = vnoise(vec2<f32>(world.x * 1.1, world.z * 0.075));
-    let dark = smoothstep(0.56, 0.8, vnoise(vec2<f32>(world.x * 0.29 + warp * 0.55, world.z * 0.02)));
-    let base = mix(vec3<f32>(0.042, 0.017, 0.0065), vec3<f32>(0.155, 0.068, 0.030), clamp(broad * 0.72 + 0.28, 0.0, 1.0));
-    var c = base * (0.64 + 0.5 * fine + 0.22 * pores);
-    c = mix(c, c * 0.42, dark * 0.64);
-    return c;
-}
-
 fn stage_color(world: vec3<f32>) -> vec3<f32> {
     let xz = world.xz;
     let centered = (xz - vec2<f32>(0.0, 8.0)) / vec2<f32>(900.0, 650.0);
@@ -116,7 +103,7 @@ fn stage_color(world: vec3<f32>) -> vec3<f32> {
     let grain = hash21(floor(xz * 1.35)) - 0.5;
     c += grain * 0.0032;
 
-    let d = sd_round_box(xz, vec2<f32>(702.0, 440.0), 20.0);
+    let d = sd_round_box(xz - vec2<f32>(0.0, 32.0), vec2<f32>(690.0, 385.0), 20.0);
     let contact = 1.0 - smoothstep(-18.0, 128.0, d);
     c *= mix(1.0, 0.28, contact * 0.96);
 
@@ -139,21 +126,19 @@ fn fs_main(in: VOut) -> @location(0) vec4<f32> {
     var base = in.color;
     if (kind > 0.5 && kind < 1.5) {
         let ink = textureSample(panel_tex, linear_sampler, in.uv);
-        // Painted steel is slightly dirtier and darker where it meets the wooden cheeks and chassis.
+        // Painted steel is slightly dirtier and darker where it meets the side panels and chassis.
         let edge = min(min(in.uv.x, 1.0 - in.uv.x), min(in.uv.y, 1.0 - in.uv.y));
         let grime = 0.972 + 0.028 * smoothstep(0.0, 0.035, edge) + (vnoise(in.world.xz * 0.045) - 0.5) * 0.018;
         base = (base * (1.0 - ink.a) + ink.rgb) * grime;
     } else if (kind > 1.5 && kind < 2.5) {
         base = textureSample(display_tex, linear_sampler, in.uv).rgb;
-    } else if (kind > 3.5 && kind < 4.5) {
-        base = wood_color(in.world);
     }
 
     let n = normalize(in.normal);
     let view_dir = normalize(g.eye.xyz - in.world);
     let key_dir = normalize(g.key_dir.xyz);
     let fill_dir = normalize(g.fill_dir.xyz);
-    let fill_col = vec3<f32>(0.55, 0.67, 0.88);
+    let fill_col = vec3<f32>(0.80, 0.78, 0.74);
 
     let ndl_key = max(dot(n, key_dir), 0.0);
     let ndl_fill = max(dot(n, fill_dir), 0.0);

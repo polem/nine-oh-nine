@@ -15,13 +15,61 @@ pub const X0: f32 = -605.0;
 pub const Z0: f32 = -384.0;
 pub const CONTENT_WIDTH: f32 = 1210.0;
 
-/// Top and bottom of the painted top panel.
-pub const PANEL_HALF_W: f32 = 646.0;
-pub const PANEL_HALF_D: f32 = 440.0;
-/// Top and bottom of the wooden cheeks.
+/// Half sizes of the painted top panel, between the side panels.
+pub const PANEL_HALF_W: f32 = 676.0;
+pub const PANEL_HALF_D: f32 = 420.0;
 pub const DEVICE_HALF_W: f32 = 702.0;
-pub const WOOD_TOP: f32 = 7.0;
-pub const BODY_BOTTOM: f32 = -52.0;
+/// How far the side panels rise above the top panel.
+pub const SIDE_LIP: f32 = 3.0;
+
+/// The case measures 486 × 105 × 300 mm (service notes p.1); its proportions come from the photos there.
+/// The top panel is the plane y = 0, so the table slopes away under it.
+pub const UNITS_PER_MM: f32 = 2.0 * DEVICE_HALF_W / 486.0;
+pub const PANEL_SLOPE: f32 = 0.1937;
+const REAR_HEIGHT: f32 = 99.0;
+pub const FEET_HEIGHT: f32 = 6.0;
+/// Height of the jack plate, square to the top panel.
+pub const REAR_PLATE: f32 = 74.0 * UNITS_PER_MM;
+
+/// The (z, y) of a point given in millimetres in front of the rear top edge and above the base.
+pub fn from_base(forward: f32, height: f32) -> (f32, f32) {
+    let (sin, cos) = PANEL_SLOPE.sin_cos();
+    let drop = height - REAR_HEIGHT;
+    (UNITS_PER_MM * (forward * cos - drop * sin) - PANEL_HALF_D, UNITS_PER_MM * (forward * sin + drop * cos))
+}
+
+/// The case seen from the side, as (z, y): rear top edge, front top edge, foot of the front face, front and
+/// rear ends of the base, foot of the jack plate.
+pub fn profile() -> [(f32, f32); 6] {
+    [
+        (-PANEL_HALF_D, 0.0),
+        (PANEL_HALF_D, 0.0),
+        from_base(285.4, 18.0),
+        from_base(276.0, 0.0),
+        from_base(4.0, 0.0),
+        (-PANEL_HALF_D, -REAR_PLATE),
+    ]
+}
+
+/// A connector on the jack plate, in units from its top left corner seen from behind.
+pub const MASTER_JACKS: [(&str, f32); 2] = [("R(MONO)", 234.0), ("L", 285.0)];
+pub const MULTI_JACKS: [(&str, f32); 10] = [
+    ("RIDE", 350.0),
+    ("CRASH", 402.0),
+    ("HI HAT", 459.5),
+    ("CLAP", 512.0),
+    ("RIM SHOT", 569.0),
+    ("HI TOM", 619.5),
+    ("MID TOM", 674.0),
+    ("LOW TOM", 725.5),
+    ("SNARE", 780.5),
+    ("BASS DRUM", 832.0),
+];
+pub const CONTROL_JACKS: [f32; 4] = [347.5, 400.0, 478.5, 531.0];
+pub const DIN_SOCKETS: [f32; 4] = [252.0, 618.0, 712.5, 809.0];
+pub const JACK_ROW: f32 = 91.5;
+pub const CONTROL_ROW: f32 = 171.0;
+pub const DIN_ROW: f32 = 162.5;
 
 pub const STEP_PITCH: f32 = 68.0;
 pub const SECTION_WIDTH: f32 = 134.0;
@@ -379,7 +427,16 @@ mod tests {
         let mut camera = Camera::default();
         camera.orbit(120.0, -1000.0);
 
-        let (x, y) = camera.project([-DEVICE_HALF_W, WOOD_TOP, PANEL_HALF_D]);
+        let (x, y) = camera.project([-DEVICE_HALF_W, SIDE_LIP, PANEL_HALF_D]);
         assert!((0.0..=IMAGE_WIDTH as f32).contains(&x) && (0.0..=IMAGE_HEIGHT as f32).contains(&y), "{x}, {y}");
+    }
+
+    #[test]
+    fn the_case_is_300_mm_deep_on_the_table() {
+        let (sin, cos) = PANEL_SLOPE.sin_cos();
+        let forward = profile().map(|(z, y)| (z * cos + y * sin) / UNITS_PER_MM);
+        let depth = forward.iter().copied().fold(f32::MIN, f32::max) - forward.iter().copied().fold(f32::MAX, f32::min);
+
+        assert!((depth - 300.0).abs() < 1.0, "{depth}");
     }
 }

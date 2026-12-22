@@ -1,4 +1,4 @@
-//! The ink printed on the top panel and the digits behind the glass, drawn at twice world scale.
+//! The ink printed on the top panel and the jack plate, and the digits behind the glass, drawn at twice world scale.
 
 use std::sync::LazyLock;
 
@@ -9,7 +9,7 @@ use super::layout::*;
 
 const S: f32 = 2.0;
 pub const TEX_WIDTH: u32 = (PANEL_HALF_W * 2.0 * S) as u32;
-pub const TEX_HEIGHT: u32 = (PANEL_HALF_D * 2.0 * S) as u32;
+pub const TEX_HEIGHT: u32 = ((PANEL_HALF_D * 2.0 + REAR_PLATE) * S) as u32;
 pub const DISPLAY_WIDTH: u32 = 472;
 pub const DISPLAY_HEIGHT: u32 = 232;
 
@@ -23,6 +23,7 @@ const BAND: u32 = 0xf2711c;
 const BAND_INK: u32 = 0x4a2508;
 const INK: u32 = 0x3b414d;
 const NIGHT: u32 = 0x2b2d3c;
+const REAR_INK: u32 = 0x2e2c2a;
 const NOTE: u32 = 0xeceae4;
 const BRACKET: u32 = 0xaab0bc;
 const CREAM: u32 = 0xf2f0ea;
@@ -181,7 +182,51 @@ fn push_round_rect(builder: &mut PathBuilder, rect: Rect, radius: f32) {
     builder.close();
 }
 
-/// Builds the transparent ink layer printed on the cream top panel. Colours are premultiplied.
+/// Prints the jack plate under the top panel, as seen from behind the machine.
+fn rear_ink(canvas: &mut Canvas, fonts: &Fonts) {
+    let (left, top) = (-OX, PANEL_HALF_D * 2.0 - OY);
+    let mut print = |size: f32, text: &str, x: f32, y: f32| label(&mut canvas.pixmap, fonts, size, REAR_INK, text, left + x, top + y, 0.5);
+    for (name, x) in MASTER_JACKS.into_iter().chain(MULTI_JACKS) {
+        print(7.2, name, x, 70.0);
+    }
+    for (size, text, x, y) in [
+        (9.4, "CARTRIDGE", 135.0, 58.0),
+        (7.2, "M-64C", 135.0, 70.0),
+        (9.4, "MASTER OUT", 259.5, 58.0),
+        (9.4, "MULTI OUT", 591.0, 58.0),
+        (7.2, "SYNC  IN", 252.0, 133.0),
+        (7.2, "START/STOP", 347.5, 150.0),
+        (7.2, "TRIG OUT", 402.0, 145.0),
+        (7.2, "(RIM SHOT)", 402.0, 153.0),
+        (7.2, "SAVE/OUT", 478.5, 150.0),
+        (7.2, "LOAD/IN", 531.0, 150.0),
+        (7.2, "OUT", 665.0, 131.5),
+        (7.2, "IN", 809.0, 131.5),
+        (9.4, "EXT CONTROL", 322.0, 205.5),
+        (9.4, "TAPE MEMORY/SYNC", 505.0, 205.5),
+        (9.4, "MIDI", 713.0, 205.5),
+        (9.4, "POWER", 1259.0, 37.0),
+        (7.2, "ON", 1243.0, 51.0),
+        (7.2, "OFF", 1275.0, 51.0),
+        (9.4, "AC", 1259.0, 120.0),
+    ] {
+        print(size, text, x, y);
+    }
+    for (x1, y1, x2, y2) in [
+        (205.0, 61.5, 306.0, 61.5),
+        (322.0, 61.5, 861.0, 61.5),
+        (205.0, 194.5, 432.0, 194.5),
+        (440.0, 194.5, 569.0, 194.5),
+        (577.0, 194.5, 861.0, 194.5),
+        (618.0, 134.5, 712.5, 134.5),
+        (618.0, 134.5, 618.0, 140.0),
+        (712.5, 134.5, 712.5, 140.0),
+    ] {
+        canvas.line(left + x1, top + y1, left + x2, top + y2, 0.9, REAR_INK);
+    }
+}
+
+/// Builds the transparent ink layer printed on the cream case. Colours are premultiplied.
 pub fn panel_ink(active_group: Option<usize>) -> Vec<u8> {
     let fonts = &*FONTS;
     let mut canvas = Canvas::new(TEX_WIDTH, TEX_HEIGHT);
@@ -340,6 +385,7 @@ pub fn panel_ink(active_group: Option<usize>) -> Vec<u8> {
         }
     }
 
+    rear_ink(&mut canvas, fonts);
     canvas.pixmap.data().to_vec()
 }
 

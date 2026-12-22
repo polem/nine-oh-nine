@@ -1,19 +1,26 @@
 //! The camera orbiting the machine, and the rays it casts through the image.
 
 use super::gpu::dot;
-use super::layout::{BODY_BOTTOM, DEVICE_HALF_W, IMAGE_HEIGHT, IMAGE_WIDTH, PANEL_HALF_D, WOOD_TOP, WORLD_WIDTH};
+use super::layout::{DEVICE_HALF_W, IMAGE_HEIGHT, IMAGE_WIDTH, PANEL_SLOPE, WORLD_WIDTH, profile};
 
 pub const FOV_Y: f32 = std::f32::consts::FRAC_PI_6;
 /// Lower, the horizon would come into the frame.
-const MAX_TILT: f32 = 1.13;
+const MAX_TILT: f32 = 1.25;
 const RADIANS_PER_PIXEL: f32 = 0.006;
 const FRAME_MARGIN: f32 = 0.96;
 
-/// Zero tilt looks straight down; turning goes around the machine.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+/// Zero tilt looks straight down at the table; turning goes around the machine.
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Camera {
     turn: f32,
     tilt: f32,
+}
+
+/// Square to the sloping top panel.
+impl Default for Camera {
+    fn default() -> Self {
+        Self { turn: 0.0, tilt: PANEL_SLOPE }
+    }
 }
 
 pub struct Ray {
@@ -37,10 +44,13 @@ impl Camera {
     fn axes(&self) -> [[f32; 3]; 3] {
         let (turn_sin, turn_cos) = self.turn.sin_cos();
         let (tilt_sin, tilt_cos) = self.tilt.sin_cos();
+        let (slope_sin, slope_cos) = PANEL_SLOPE.sin_cos();
+        // From the table's frame to the top panel's.
+        let level = |[x, up, front]: [f32; 3]| [x, up * slope_cos + front * slope_sin, front * slope_cos - up * slope_sin];
         [
-            [turn_cos, 0.0, -turn_sin],
-            [-tilt_cos * turn_sin, tilt_sin, -tilt_cos * turn_cos],
-            [tilt_sin * turn_sin, tilt_cos, tilt_sin * turn_cos],
+            level([turn_cos, 0.0, -turn_sin]),
+            level([-tilt_cos * turn_sin, tilt_sin, -tilt_cos * turn_cos]),
+            level([tilt_sin * turn_sin, tilt_cos, tilt_sin * turn_cos]),
         ]
     }
 
@@ -54,12 +64,10 @@ impl Camera {
         let (half_x, half_y) = half_extent();
         let mut distance = WORLD_WIDTH * 0.5 / half_x;
         for x in [-DEVICE_HALF_W, DEVICE_HALF_W] {
-            for y in [BODY_BOTTOM, WOOD_TOP] {
-                for z in [-PANEL_HALF_D, PANEL_HALF_D] {
-                    let corner = [x, y, z];
-                    let spread = (dot(corner, right).abs() / half_x).max(dot(corner, up).abs() / half_y);
-                    distance = distance.max(spread / FRAME_MARGIN + dot(corner, back));
-                }
+            for (z, y) in profile() {
+                let corner = [x, y, z];
+                let spread = (dot(corner, right).abs() / half_x).max(dot(corner, up).abs() / half_y);
+                distance = distance.max(spread / FRAME_MARGIN + dot(corner, back));
             }
         }
         back.map(|axis| axis * distance)

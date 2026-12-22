@@ -111,14 +111,14 @@ fn globals(camera: &Camera) -> Globals {
     let aspect = FRAME_WIDTH as f32 / FRAME_HEIGHT as f32;
     let eye = camera.eye();
     let view = look_at(eye, [0.0; 3], camera.up());
-    let projection = perspective(FOV_Y, aspect, 200.0, 16000.0);
+    let projection = perspective(FOV_Y, aspect, 400.0, 90000.0);
     let view_proj = projection.mul(view);
 
     let key_dir = normalize([-0.45, 0.8, -0.42]);
     let fill_dir = normalize([0.55, 0.62, 0.52]);
     let light_eye = [key_dir[0] * 1050.0, key_dir[1] * 1050.0 - 10.0, key_dir[2] * 1050.0];
     let light_view = look_at(light_eye, [0.0, -10.0, 0.0], [0.0, 1.0, 0.0]);
-    let light_proj = orthographic(-910.0, 910.0, -780.0, 780.0, 1.0, 2300.0);
+    let light_proj = orthographic(-960.0, 960.0, -860.0, 860.0, 1.0, 2300.0);
     let light_vp = light_proj.mul(light_view);
 
     Globals {
