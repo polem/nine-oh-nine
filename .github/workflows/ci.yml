@@ -1,0 +1,31 @@
+name: CI
+
+on: push
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  macos:
+    runs-on: macos-latest
+    env:
+      PLUGIN_DEPS: ${{ github.workspace }}/target/plugin-deps
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup update stable && rustup default stable
+      - uses: Swatinem/rust-cache@v2
+      # In release: the reference tests simulate the circuits.
+      - run: cargo test --release --locked --workspace
+      - run: cargo build --release --locked -p tr909_app
+      - name: Fetch the AUv2 wrapper and SDKs
+        run: |
+          rm -rf "$PLUGIN_DEPS"
+          clone() { git -c advice.detachedHead=false clone --depth 1 --branch "$2" "https://github.com/$1" "$PLUGIN_DEPS/${1#*/}"; }
+          clone free-audio/clap-wrapper v0.18.0
+          clone free-audio/clap 1.2.11
+          clone apple/AudioUnitSDK AudioUnitSDK-1.1.0
+      - run: cargo xtask bundle
