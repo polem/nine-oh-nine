@@ -1,4 +1,4 @@
-//! MIDI IN: a virtual destination named "TR-909" plus every source present at startup. Each connection
+//! MIDI IN: a virtual destination named "nine-oh-nine" plus every source present at startup. Each connection
 //! parses its bytes on the CoreMIDI thread and hands timestamped events to the audio thread through its
 //! own ring. `$TR909_MIDI_LOG` prints each event and how long it took to arrive, and the notes the audio
 //! thread applied with the step playing.
@@ -13,7 +13,7 @@ use rtrb::{Consumer, Producer, RingBuffer};
 use tr909::machine::{Shared, TRACKS};
 use tr909::midi::{Event, Receiver};
 
-pub const PORT: &str = "TR-909";
+pub const PORT: &str = "nine-oh-nine";
 pub const QUEUE: usize = 1024;
 /// MIDI notes the audio thread has applied, per track.
 pub static APPLIED: [AtomicU32; TRACKS.len()] = [const { AtomicU32::new(0) }; TRACKS.len()];

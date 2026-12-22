@@ -1,6 +1,8 @@
-# TR-909 plugin
+# Plugin
 
 CLAP, VST3 and AUv2 instrument of the whole machine (`plugin/`).
+
+[Install it](./guide/getting-started#install) from a release, or build it.
 
 ## Build
 
@@ -11,7 +13,8 @@ cargo xtask bundle [--install]
 `PLUGIN_DEPS` (default `~/.tr909/plugin-deps`) holds clones of `free-audio/clap-wrapper`, `free-audio/clap` and `apple/AudioUnitSDK` at tag
 `AudioUnitSDK-1.1.0` (newer tags need C++23 and break clap-wrapper's build). Bundles land in `target/bundled`;
 `--install` copies them to `~/Library/Audio/Plug-Ins/{CLAP,VST3,Components}` and restarts
-`AudioComponentRegistrar`. The `.component` is clap-wrapper's AUv2 shell with the `.clap` embedded.
+`AudioComponentRegistrar`. `cargo xtask package` zips the plugins with the app for a release, and needs
+`cargo install cargo-bundle-licenses`. The `.component` is clap-wrapper's AUv2 shell with the `.clap` embedded.
 
 IDs: CLAP `org.tr909-emulation.tr909`, VST3 class `Tr909EmuMachine1`, AU `aumu T909 Tr9e`.
 

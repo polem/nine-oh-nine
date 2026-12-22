@@ -2,7 +2,7 @@
 
 ## Play it over MIDI
 
-The app creates a MIDI destination named **TR-909**. It listens on every channel until you choose one: in track play,
+The app creates a MIDI destination named **nine-oh-nine**. It listens on every channel until you choose one: in track play,
 click **SHUFFLE/FLAM**, then a key from 1 to 16.
 
 | Voice | Notes |

@@ -1,6 +1,6 @@
 [package]
 name = "tr909"
-version = "0.1.0"
+version.workspace = true
 edition = "2024"
 
 [dependencies]
@@ -10,6 +10,9 @@ debug = false
 
 [workspace]
 members = ["plugin", "xtask", "app", "panel"]
+
+[workspace.package]
+version = "0.2.0"
 
 # baseview 9a0b42c with two macOS changes: src/gl/macos.rs drops an extra `retain` that leaked the OpenGL view,
 # about 140 MB, each time the editor closed; src/macos/view.rs also passes keys on to the host, whose shortcuts

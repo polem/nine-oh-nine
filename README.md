@@ -8,6 +8,9 @@ timing, accent and shuffle logic. See `docs/fidelity-audit.md` for what is verif
 
 Documentation: https://polem.github.io/nine-oh-nine/ (sources in `docs/`, `npm run dev` there to preview).
 
+[Install it](https://polem.github.io/nine-oh-nine/guide/getting-started#install) as an app or as a CLAP, VST3 or AU
+plugin, on Macs with Apple Silicon.
+
 - `src/`: the voices and the machine.
 - `panel/`: the front panel's 3D view and key logic, shared by the app and the plugin.
 - `app/`: 3D view of the front panel with the step sequencer, control pipe and MIDI input.
@@ -20,5 +23,6 @@ Not affiliated with or endorsed by Roland. TR-909 is a trademark of Roland Corpo
 
 ## License
 
-MIT (`LICENSE`). The VST3 build links nih-plug's GPLv3 VST3 bindings, so a distributed VST3 binary is GPLv3.
+MIT (`LICENSE`). Every plugin format is built from one library that links nih-plug's GPLv3 VST3 bindings, so the
+plugin binaries are GPLv3.
 Fonts: see `panel/assets/fonts/README.md`.

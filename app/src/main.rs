@@ -6,10 +6,14 @@ mod panel;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use gpui::{App, Bounds, WindowBounds, WindowOptions, prelude::*, px, size};
+use gpui::{
+    App, Bounds, KeyBinding, Menu, MenuItem, QuitMode, TitlebarOptions, WindowBounds, WindowOptions, actions, prelude::*, px, size,
+};
 use gpui_platform::application;
 use tr909::machine::{Selection, Shared};
 use tr909::memory::Memory;
+
+actions!(tr909, [Quit]);
 
 fn main() {
     let path = memory_path();
@@ -25,11 +29,18 @@ fn main() {
     let (_midi, queues) = midi::open(&shared);
     let _stream = audio::start(shared.clone(), queues);
     control::listen(shared.clone());
-    application().run(move |cx: &mut App| {
+    application().with_quit_mode(QuitMode::LastWindowClosed).run(move |cx: &mut App| {
+        cx.on_action(|_: &Quit, cx| cx.quit());
+        cx.bind_keys([KeyBinding::new("cmd-q", Quit, None)]);
+        cx.set_menus([Menu::new("nine-oh-nine").items([MenuItem::action("Quit nine-oh-nine", Quit)])]);
         keep_memory(shared.clone(), path, cx);
         let bounds = Bounds::centered(None, size(px(1440.), px(900.)), cx);
         let window = cx.open_window(
-            WindowOptions { window_bounds: Some(WindowBounds::Windowed(bounds)), ..Default::default() },
+            WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(bounds)),
+                titlebar: Some(TitlebarOptions { title: Some("nine-oh-nine".into()), ..Default::default() }),
+                ..Default::default()
+            },
             |_, cx| cx.new(|cx| panel::Panel::new(shared, cx)),
         );
         #[cfg(feature = "screenshot")]

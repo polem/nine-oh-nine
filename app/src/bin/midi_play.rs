@@ -1,11 +1,11 @@
-//! Plays a Standard MIDI File (format 0 or 1, tempo map honoured) to the app's "TR-909" MIDI destination.
+//! Plays a Standard MIDI File (format 0 or 1, tempo map honoured) to the app's "nine-oh-nine" MIDI destination.
 //! `--clock` also sends START, Timing Clock at 24 per quarter note and STOP, for TEMPO MODE MIDI.
 
 use std::time::{Duration, Instant};
 
 use midir::MidiOutput;
 
-const PORT: &str = "TR-909";
+const PORT: &str = "nine-oh-nine";
 
 fn main() -> Result<(), String> {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -22,12 +22,12 @@ fn main() -> Result<(), String> {
     messages.extend(smf.events.iter().map(|(tick, message)| (smf.seconds(*tick as f64), message.clone())));
     messages.sort_by(|a, b| a.0.total_cmp(&b.0));
 
-    let output = MidiOutput::new("TR-909 player").map_err(|e| e.to_string())?;
+    let output = MidiOutput::new("nine-oh-nine player").map_err(|e| e.to_string())?;
     let port = output
         .ports()
         .into_iter()
         .find(|p| output.port_name(p).is_ok_and(|name| name == PORT))
-        .ok_or("no TR-909 MIDI destination: start the app first")?;
+        .ok_or("no nine-oh-nine MIDI destination: start the app first")?;
     let mut connection = output.connect(&port, "midi_play").map_err(|e| e.to_string())?;
     let start = Instant::now();
     for (seconds, message) in &messages {

@@ -156,8 +156,8 @@ fn host_transport(transport: &Transport) -> Option<HostTransport> {
 }
 
 impl Plugin for Tr909 {
-    const NAME: &'static str = "TR-909";
-    const VENDOR: &'static str = "tr909 emulation";
+    const NAME: &'static str = "nine-oh-nine";
+    const VENDOR: &'static str = "nine-oh-nine";
     const URL: &'static str = "";
     const EMAIL: &'static str = "";
     const VERSION: &'static str = env!("CARGO_PKG_VERSION");
@@ -240,7 +240,7 @@ impl Plugin for Tr909 {
 
 impl ClapPlugin for Tr909 {
     const CLAP_ID: &'static str = "org.tr909-emulation.tr909";
-    const CLAP_DESCRIPTION: Option<&'static str> = Some("TR-909 rhythm composer, circuit model");
+    const CLAP_DESCRIPTION: Option<&'static str> = Some("Circuit model of the TR-909 drum machine");
     const CLAP_MANUAL_URL: Option<&'static str> = None;
     const CLAP_SUPPORT_URL: Option<&'static str> = None;
     const CLAP_FEATURES: &'static [ClapFeature] = &[ClapFeature::Instrument, ClapFeature::Drum, ClapFeature::DrumMachine];

@@ -231,7 +231,7 @@ pub fn panel_ink(active_group: Option<usize>) -> Vec<u8> {
     let fonts = &*FONTS;
     let mut canvas = Canvas::new(TEX_WIDTH, TEX_HEIGHT);
     // Logotype across the back of the machine.
-    draw_text(&mut canvas.pixmap, &fonts.logo, 60.0, rgba(LOGO), "TR-909", 0.0, 238.0, 0.0);
+    draw_text(&mut canvas.pixmap, &fonts.logo, 60.0, rgba(LOGO), "nine-oh-nine", 0.0, 238.0, 0.0);
     draw_text(&mut canvas.pixmap, &fonts.logo, 27.0, rgba(LOGO), "RHYTHM COMPOSER", CONTENT_WIDTH, 238.0, 1.0);
 
     // Knob strip: dividers, orange-on-slate headers, captions and the printed scales.

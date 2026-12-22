@@ -1,2 +1,6 @@
 [alias]
 xtask = "run --package xtask --release --"
+
+[env]
+# The oldest macOS the builds run on; xtask passes it on to CMake for the AUv2 shell.
+MACOSX_DEPLOYMENT_TARGET = "11.0"

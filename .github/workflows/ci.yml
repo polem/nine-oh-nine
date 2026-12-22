@@ -20,7 +20,6 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       # In release: the reference tests simulate the circuits.
       - run: cargo test --release --locked --workspace
-      - run: cargo build --release --locked -p tr909_app
       - name: Fetch the AUv2 wrapper and SDKs
         run: |
           rm -rf "$PLUGIN_DEPS"
@@ -28,4 +27,36 @@ jobs:
           clone free-audio/clap-wrapper v0.18.0
           clone free-audio/clap 1.2.11
           clone apple/AudioUnitSDK AudioUnitSDK-1.1.0
-      - run: cargo xtask bundle
+      - run: cargo install cargo-bundle-licenses --version 5.0.0 --locked
+      - run: cargo xtask package
+      - uses: actions/upload-artifact@v7
+        if: startsWith(github.ref, 'refs/tags/v')
+        with:
+          name: release
+          path: target/nine-oh-nine-*-macos-arm64.zip
+          if-no-files-found: error
+
+  # A draft: publishing it stays a manual step. A tag that differs from the crates' version finds no zip and fails.
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: macos
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: release
+      - run: |
+          gh release create "$GITHUB_REF_NAME" "nine-oh-nine-${GITHUB_REF_NAME#v}-macos-arm64.zip" \
+            --verify-tag --draft --generate-notes --title "$GITHUB_REF_NAME" --notes "$NOTES"
+        env:
+          NOTES: |
+            The app and the CLAP, VST3 and AUv2 plugins, for Macs with Apple Silicon.
+
+            macOS blocks them until you clear their quarantine: follow the [installation guide](https://polem.github.io/nine-oh-nine/guide/getting-started#install).
+
+            The app is MIT. The plugins are GPLv3, as they include nih-plug's VST3 bindings. Not affiliated with or endorsed by Roland.

@@ -6344,11 +6344,11 @@ checksum = "009dbb7700f11c55ef83aebbe4c0e9cf1f1ac0844bd8d6f00dc38f302026e13a"
 
 [[package]]
 name = "tr909"
-version = "0.1.0"
+version = "0.2.0"
 
 [[package]]
 name = "tr909_app"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "cpal",
  "gpui",
@@ -6362,7 +6362,7 @@ dependencies = [
 
 [[package]]
 name = "tr909_panel"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "ab_glyph",
  "bytemuck",
@@ -6375,7 +6375,7 @@ dependencies = [
 
 [[package]]
 name = "tr909_plugin"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "nih_plug",
  "nih_plug_egui",
@@ -7709,7 +7709,7 @@ checksum = "ec7a2a501ed189703dba8b08142f057e887dfc4b2cc4db2d343ac6376ba3e0b9"
 
 [[package]]
 name = "xtask"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "nih_plug_xtask",
