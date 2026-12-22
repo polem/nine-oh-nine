@@ -136,7 +136,7 @@ impl Front {
     }
 
     fn popover(&self, ctx: &egui::Context, viewport: (f32, f32)) {
-        let Some(hint) = pointer::hint(&self.camera, &self.hover, &self.operator, self.params.shared.running(), viewport) else { return };
+        let Some(hint) = pointer::hint(&self.camera, &self.hover, &self.operator, viewport) else { return };
         let half = HINT_WIDTH * 0.5 + HINT_MARGIN;
         let x = hint.anchor.0.clamp(half, viewport.0 - half);
         let (y, pivot) = match hint.above {

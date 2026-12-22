@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use nih_plug::params::persist::{deserialize_field, serialize_field};
 use nih_plug::prelude::*;
-use tr909::machine::{self, Machine, Mode, OUTPUTS, SECTIONS, Selection, Shared, TempoMode, knob_offset};
+use tr909::machine::{self, HostTransport, Machine, Mode, OUTPUTS, SECTIONS, Selection, Shared, TempoMode, knob_offset};
 use tr909::memory::{BANKS, Memory, PATTERNS, TRACKS};
 use tr909::midi::{Event, key_track};
 use tr909::rom_voice::{Roms, rom_dir};
@@ -46,7 +46,7 @@ impl Default for Tr909Params {
             .iter()
             .flat_map(|s| s.knobs.iter().map(|&(name, default)| knob(format!("{} {name}", s.name), default)))
             .collect();
-        let shared = Shared::default();
+        let shared = Shared::hosted();
         Self {
             knobs,
             total_accent: knob("TOTAL ACCENT".into(), shared.total_accent()),
@@ -74,6 +74,7 @@ unsafe impl Params for Tr909Params {
         [
             ("memory", serialize_field(&self.shared.memory().to_bytes())),
             ("tempo", serialize_field(&self.shared.tempo())),
+            ("follows_host", serialize_field(&self.shared.follows_host())),
             ("selection", serialize_field(&(plays_track, [bank, first, last, track]))),
         ]
         .map(|(name, field)| (name.to_string(), field.expect("plain numbers serialize")))
@@ -88,6 +89,9 @@ unsafe impl Params for Tr909Params {
         if let Some(tempo) = field("tempo").and_then(|f| deserialize_field(f).ok()) {
             self.shared.set_tempo(tempo);
         }
+        // Projects saved before the plugin could follow the host ran on the panel's tempo.
+        let follows_host = field("follows_host").and_then(|f| deserialize_field(f).ok()).unwrap_or(false);
+        self.shared.set_tempo_mode(if follows_host { TempoMode::Midi } else { TempoMode::Internal });
         if let Some((plays_track, [bank, first, last, track])) =
             field("selection").and_then(|f| deserialize_field::<(bool, [usize; 4])>(f).ok())
             && bank < BANKS
@@ -126,8 +130,6 @@ impl Tr909Params {
             }
         }
         shared.set_total_accent(self.total_accent.value());
-        // nih-plug passes no MIDI clock on, so the machine would wait forever in the other modes.
-        shared.set_tempo_mode(TempoMode::Internal);
         shared.set_volume(self.volume.smoothed.next_step(samples as u32));
     }
 }
@@ -141,6 +143,16 @@ impl Default for Tr909 {
 fn note_event(note: u8, velocity: f32) -> Option<Event> {
     let velocity = (velocity * 127.0).round() as u8;
     key_track(note).filter(|_| velocity > 0).map(|track| Event::Note { track, velocity })
+}
+
+/// None when the host gives no tempo or position.
+fn host_transport(transport: &Transport) -> Option<HostTransport> {
+    Some(HostTransport {
+        playing: transport.playing,
+        tempo: transport.tempo?,
+        beats: transport.pos_beats()?,
+        loop_beats: transport.loop_range_beats(),
+    })
 }
 
 impl Plugin for Tr909 {
@@ -191,6 +203,7 @@ impl Plugin for Tr909 {
         let Some(machine) = self.machine.as_mut() else {
             return ProcessStatus::Normal;
         };
+        machine.follow_host(host_transport(context.transport()));
         let len = buffer.samples();
         let [left, right] = buffer.as_slice() else { unreachable!("the main output is stereo") };
         let mut from = 0;
@@ -284,6 +297,17 @@ mod tests {
         assert_eq!(loaded.shared.selection(), selection);
         assert!(loaded.shared.step(0, 4));
         assert_eq!(loaded.shared.tempo(), 138.0);
+    }
+
+    #[test]
+    fn a_project_saved_before_host_sync_stays_on_the_panel_tempo() {
+        let params = Tr909Params::default();
+        let mut saved = params.serialize_fields();
+        saved.remove("follows_host");
+
+        params.deserialize_fields(&saved);
+
+        assert_eq!(params.shared.tempo_mode(), TempoMode::Internal);
     }
 
     #[test]

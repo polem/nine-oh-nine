@@ -89,7 +89,7 @@ impl Panel {
 
     fn popover(&self, window: &Window) -> Option<impl IntoElement + use<>> {
         let (width, height) = extent(window.viewport_size());
-        let hint = pointer::hint(&self.camera, &self.hover, &self.operator, self.shared.running(), (width, height))?;
+        let hint = pointer::hint(&self.camera, &self.hover, &self.operator, (width, height))?;
         let max_x = (width - HINT_WIDTH - HINT_MARGIN).max(HINT_MARGIN);
         Some(
             div()

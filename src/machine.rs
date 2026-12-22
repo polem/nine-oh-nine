@@ -145,6 +145,10 @@ pub fn step_ticks(scale: Scale) -> u32 {
     }
 }
 
+fn bar_ticks(settings: Settings) -> u32 {
+    settings.last_step as u32 * step_ticks(settings.scale)
+}
+
 /// Delay of a step's notes past its grid position. The firmware lengthens each even step by shuffle
 /// s = 0..=6 and shortens the odd one after it by as much; the 32nd scale halves the 16th's 12 + s.
 pub fn shuffle_ticks(settings: Settings, step: usize) -> u32 {
@@ -224,8 +228,32 @@ impl Selection {
     }
 }
 
+/// A plugin host's transport at the start of a buffer, in quarter notes.
+#[derive(Clone, Copy, Debug)]
+pub struct HostTransport {
+    pub playing: bool,
+    pub tempo: f64,
+    pub beats: f64,
+    pub loop_beats: Option<(f64, f64)>,
+}
+
+/// The playing host's song position, in ticks, moving on with each sample.
+struct HostClock {
+    position: f64,
+    ticks_per_sample: f64,
+    next_tick: i64,
+    looped: Option<(f64, f64)>,
+}
+
+/// The first tick to play from `position`. Hosts round it, so a tick just passed still sounds.
+fn due_tick(position: f64) -> i64 {
+    (position - 0.1).ceil() as i64
+}
+
 /// State shared between the UI and the audio thread.
 pub struct Shared {
+    /// In a plugin, whose host stands in for the MIDI clock.
+    hosted: bool,
     memory: Memory,
     selection: AtomicU32,
     knobs: Vec<AtomicU32>,
@@ -272,6 +300,7 @@ impl Shared {
             .flat_map(|s| s.knobs.iter().map(|&(_, default)| AtomicU32::new(default.to_bits())))
             .collect();
         Self {
+            hosted: false,
             memory,
             selection: AtomicU32::new(Selection::default().pack()),
             knobs,
@@ -295,6 +324,18 @@ impl Shared {
         }
     }
 
+    /// For a plugin: follows the host from the start.
+    pub fn hosted() -> Self {
+        Self { hosted: true, tempo_mode: AtomicU8::new(TempoMode::Midi as u8), ..Self::default() }
+    }
+
+    pub fn is_hosted(&self) -> bool {
+        self.hosted
+    }
+    /// Whether the host drives the sequencer; START, STOP/CONT and measure jumps then do nothing.
+    pub fn follows_host(&self) -> bool {
+        self.hosted && self.tempo_mode() == TempoMode::Midi
+    }
     pub fn memory(&self) -> &Memory {
         &self.memory
     }
@@ -353,17 +394,24 @@ impl Shared {
     }
     /// START: plays the selection from its beginning.
     pub fn start(&self) {
+        if self.follows_host() {
+            return;
+        }
         self.jump.store(NO_JUMP, Ordering::Relaxed);
         self.restart.store(true, Ordering::Relaxed);
         self.set_running(true);
     }
     /// STOP/CONT: stops, or continues from where it stopped (p.14).
     pub fn stop_continue(&self) {
-        self.set_running(!self.running());
+        if !self.follows_host() {
+            self.set_running(!self.running());
+        }
     }
     /// The next STOP/CONT plays the track from `measure` (p.18).
     pub fn jump_to(&self, measure: usize) {
-        self.jump.store(pack_jump(measure, 0, 0), Ordering::Relaxed);
+        if !self.follows_host() {
+            self.jump.store(pack_jump(measure, 0, 0), Ordering::Relaxed);
+        }
     }
     /// MIDI Song Position Pointer, in sixteenths: only stopped in track play (p.15). It finds the measure,
     /// step and tick the next STOP/CONT plays from, adding each measure's steps × MIDI clocks per step
@@ -377,7 +425,7 @@ impl Shared {
         for measure in 0..self.memory.track_len(s.bank, s.track) {
             let settings = self.memory.settings(s.bank, self.memory.measure(s.bank, s.track, measure));
             let per_step = step_ticks(settings.scale) / 2;
-            let length = settings.last_step as u32 * per_step;
+            let length = bar_ticks(settings) / 2;
             if clocks < length {
                 let jump = pack_jump(measure, (clocks / per_step) as usize, clocks % per_step * 2);
                 self.jump.store(jump, Ordering::Relaxed);
@@ -399,6 +447,11 @@ impl Shared {
     }
     pub fn set_tempo_mode(&self, mode: TempoMode) {
         self.tempo_mode.store(mode as u8, Ordering::Relaxed);
+    }
+    /// SHIFT + TEMPO MODE. A plugin has no DIN sync input to wait for.
+    pub fn next_tempo_mode(&self) {
+        let mode = if self.follows_host() { TempoMode::Internal } else { self.tempo_mode().next() };
+        self.set_tempo_mode(mode);
     }
     pub fn midi_channel(&self) -> u8 {
         self.midi_channel.load(Ordering::Relaxed)
@@ -503,6 +556,10 @@ pub struct Machine {
     half_clock: f64,
     since_clock: Option<f64>,
     to_owed_tick: f64,
+    /// Set while a host plays and [`Shared::follows_host`].
+    host: Option<HostClock>,
+    /// The next host tick looks its bar and step up from the song position.
+    seek: bool,
 }
 
 impl Machine {
@@ -535,6 +592,8 @@ impl Machine {
             half_clock: 0.0,
             since_clock: None,
             to_owed_tick: 0.0,
+            host: None,
+            seek: false,
         };
         machine.rewind();
         machine
@@ -563,6 +622,7 @@ impl Machine {
                 self.samples_to_next_tick -= 1.0;
             }
             if tempo_mode == TempoMode::Midi {
+                self.advance_host();
                 if let Some(since) = &mut self.since_clock {
                     *since += 1.0;
                 }
@@ -590,9 +650,115 @@ impl Machine {
         }
     }
 
+    /// Call before rendering each host buffer: the sequencer plays the step its song position falls on.
+    pub fn follow_host(&mut self, transport: Option<HostTransport>) {
+        if !self.shared.follows_host() {
+            // Back on the internal clock with the bar over: move on, or stop at a track's end.
+            if self.host.take().is_some() && self.seek {
+                self.next_measure(self.shared.selection());
+            }
+            return;
+        }
+        if let Some(t) = transport {
+            self.shared.set_tempo(t.tempo as f32);
+        }
+        let playing = transport.filter(|t| t.playing);
+        self.shared.set_running(playing.is_some());
+        let Some(transport) = playing else {
+            self.host = None;
+            return;
+        };
+        let ticks = f64::from(TICKS_PER_QUARTER);
+        let position = transport.beats * ticks;
+        let expected = self.host.as_ref().map(|host| host.next_tick);
+        let continued = expected.filter(|&tick| (-0.5..=2.0).contains(&(tick as f64 - position)));
+        self.seek |= continued.is_none();
+        self.host = Some(HostClock {
+            position,
+            ticks_per_sample: transport.tempo * ticks / 60.0 / self.sample_rate,
+            next_tick: continued.unwrap_or(due_tick(position)),
+            looped: transport
+                .loop_beats
+                .map(|(start, end)| (start * ticks, end * ticks))
+                .filter(|&(start, end)| start < end && position < end),
+        });
+    }
+
+    fn advance_host(&mut self) {
+        let Some(host) = &mut self.host else { return };
+        // Hosts may loop inside a buffer without splitting it.
+        if let Some((start, end)) = host.looped
+            && host.position >= end
+        {
+            host.position -= end - start;
+            host.next_tick = due_tick(host.position);
+            self.seek = true;
+        }
+        let tick = host.next_tick;
+        let due = host.position >= tick as f64;
+        host.position += host.ticks_per_sample;
+        if due {
+            host.next_tick += 1;
+            self.host_tick(tick);
+        }
+    }
+
+    fn host_tick(&mut self, tick: i64) {
+        if self.seek && !self.seek_to(tick) {
+            return;
+        }
+        self.seek = false;
+        self.clock_tick();
+    }
+
+    /// Finds the bar, step and tick at song tick `tick`: patterns repeat from the song's start, a track
+    /// plays once unless it cycles. False outside the track.
+    fn seek_to(&mut self, tick: i64) -> bool {
+        let shared = self.shared.clone();
+        let memory = &shared.memory;
+        let Selection { mode, bank, first, last, track } = shared.selection();
+        let in_track = mode == Mode::TrackPlay;
+        let measures = if in_track { memory.track_len(bank, track) } else { 1 };
+        let bars = || {
+            (0..measures).flat_map(|measure| {
+                let (first, last) = if in_track {
+                    let pattern = memory.measure(bank, track, measure);
+                    (pattern, pattern)
+                } else {
+                    (first, last)
+                };
+                let last = if mode == Mode::PatternWrite { last } else { memory.chain_of(bank, last).1 };
+                (first..=last).map(move |pattern| (measure, pattern, memory.settings(bank, pattern)))
+            })
+        };
+        let total: i64 = bars().map(|(.., settings)| i64::from(bar_ticks(settings))).sum();
+        if total == 0 || in_track && !shared.cycle() && !(0..total).contains(&tick) {
+            return false;
+        }
+        let mut within = tick.rem_euclid(total);
+        for (measure, pattern, settings) in bars() {
+            let length = i64::from(bar_ticks(settings));
+            if within < length {
+                let step_length = i64::from(step_ticks(settings.scale));
+                (self.mode, self.bank, self.pattern, self.measure) = (mode, bank, pattern, measure);
+                self.step = (within / step_length) as usize;
+                self.tick = (within % step_length) as u32;
+                self.beat_tick = tick.rem_euclid(i64::from(TICKS_PER_QUARTER)) as u32;
+                self.enter_step();
+                return true;
+            }
+            within -= length;
+        }
+        false
+    }
+
     /// Applies START, STOP/CONT and a pending jump; runs between renders.
     fn follow_transport(&mut self) {
         let running = self.shared.running();
+        if self.host.is_some() {
+            self.running = running;
+            return;
+        }
         if self.shared.restart.swap(false, Ordering::Relaxed) {
             self.rewind();
         } else if running && !self.running {
@@ -696,14 +862,18 @@ impl Machine {
         self.tick = 0;
     }
 
+    fn enter_step(&mut self) {
+        self.settings = self.shared.memory.settings(self.bank, self.pattern);
+        self.note_tick = shuffle_ticks(self.settings, self.step);
+        self.shared.playhead.store(self.step as u8, Ordering::Relaxed);
+        self.shared.playing.store(self.pattern as u8, Ordering::Relaxed);
+        self.shared.measure.store(self.measure as u16, Ordering::Relaxed);
+    }
+
     fn clock_tick(&mut self) {
         let selection = self.shared.selection();
         if self.tick == 0 {
-            self.settings = self.shared.memory.settings(self.bank, self.pattern);
-            self.note_tick = shuffle_ticks(self.settings, self.step);
-            self.shared.playhead.store(self.step as u8, Ordering::Relaxed);
-            self.shared.playing.store(self.pattern as u8, Ordering::Relaxed);
-            self.shared.measure.store(self.measure as u16, Ordering::Relaxed);
+            self.enter_step();
         }
         if self.tick == self.note_tick {
             self.play_step();
@@ -725,8 +895,13 @@ impl Machine {
     }
 
     /// The pattern after a bar: the rest of a chain, then the next measure of a track or the next
-    /// pattern of the selected block, so a new selection starts on the next bar (p.14).
+    /// pattern of the selected block, so a new selection starts on the next bar (p.14). Under a host, the
+    /// song position picks it.
     fn next_measure(&mut self, selection: Selection) {
+        if self.host.is_some() {
+            self.seek = true;
+            return;
+        }
         let in_chain = self.settings.chained && selection.mode != Mode::PatternWrite;
         if in_chain && (self.pattern + 1) % PATTERNS_PER_GROUP != 0 {
             self.pattern += 1;
@@ -1268,5 +1443,95 @@ mod tests {
         assert_eq!(OUTPUTS[loudest], "MT");
         assert!(peaks.iter().enumerate().all(|(jack, &peak)| jack == loudest || peak < 1e-3 * peaks[loudest]), "{peaks:?}");
         assert!(mix.iter().zip(&sums).all(|(m, s)| (m - 0.8 * s).abs() < 1e-5));
+    }
+
+    /// Renders `buffers` of 1000 samples each, the host at 125 BPM: a tick is 500 samples, a 16-step bar 96,000.
+    fn play_hosted(machine: &mut Machine, from_beats: f64, buffers: usize) {
+        for buffer in 0..buffers {
+            let beats = from_beats + buffer as f64 * 1000.0 / 24_000.0;
+            machine.follow_host(Some(HostTransport { playing: true, tempo: 125.0, beats, loop_beats: None }));
+            machine.render(&mut [0.0; 1000]);
+        }
+    }
+
+    #[test]
+    fn a_host_starting_mid_song_plays_the_step_at_its_position() {
+        let shared = Arc::new(Shared::hosted());
+        shared.toggle_step(BD, 0);
+        shared.toggle_step(BD, 6);
+        let (mut machine, hits, _) = machine(&shared);
+
+        // A quarter note into the second bar, two steps before step 7.
+        play_hosted(&mut machine, 5.0, 96);
+
+        assert_eq!(times(&hits[0].lock().unwrap()), vec![12_096, 72_000]);
+    }
+
+    #[test]
+    fn a_host_loop_ending_inside_a_buffer_keeps_its_first_step() {
+        let shared = Arc::new(Shared::hosted());
+        shared.toggle_step(BD, 0);
+        let (mut machine, hits, _) = machine(&shared);
+
+        machine.follow_host(Some(HostTransport { playing: true, tempo: 125.0, beats: 0.0, loop_beats: Some((0.0, 1.0)) }));
+        machine.render(&mut vec![0.0; 30_000]);
+
+        assert_eq!(times(&hits[0].lock().unwrap()), vec![0, 24_000]);
+    }
+
+    #[test]
+    fn a_track_is_silent_past_its_end_and_plays_again_when_the_host_goes_back() {
+        let shared = Arc::new(Shared::hosted());
+        shared.memory().set_note(0, 0, BD, 0, ON);
+        shared.memory().enter_measure(0, 0, 0, 0);
+        shared.select(Selection { mode: Mode::TrackPlay, ..Selection::default() });
+        let (mut machine, hits, _) = machine(&shared);
+
+        play_hosted(&mut machine, 0.0, 192);
+        play_hosted(&mut machine, 0.0, 1);
+
+        assert_eq!(times(&hits[0].lock().unwrap()), vec![0, 192_000]);
+    }
+
+    #[test]
+    fn going_back_to_the_internal_clock_past_a_track_end_stops() {
+        let shared = Arc::new(Shared::hosted());
+        shared.memory().set_note(0, 0, BD, 0, ON);
+        shared.memory().enter_measure(0, 0, 0, 0);
+        shared.select(Selection { mode: Mode::TrackPlay, ..Selection::default() });
+        let (mut machine, hits, _) = machine(&shared);
+
+        play_hosted(&mut machine, 0.0, 100);
+        shared.next_tempo_mode();
+        play_hosted(&mut machine, 4.2, 100);
+
+        assert_eq!(times(&hits[0].lock().unwrap()), vec![0]);
+        assert!(!shared.running());
+    }
+
+    #[test]
+    fn a_track_measure_holding_a_chain_lasts_the_whole_chain_under_a_host() {
+        let shared = Arc::new(Shared::hosted());
+        shared.memory().chain(0, 0, 1);
+        shared.memory().set_note(0, 2, BD, 0, ON);
+        shared.memory().enter_measure(0, 0, 0, 0);
+        shared.memory().enter_measure(0, 0, 1, 2);
+        shared.select(Selection { mode: Mode::TrackPlay, ..Selection::default() });
+        let (mut machine, hits, _) = machine(&shared);
+
+        play_hosted(&mut machine, 8.0, 1);
+
+        assert_eq!(times(&hits[0].lock().unwrap()), vec![0]);
+    }
+
+    #[test]
+    fn start_and_stop_do_nothing_while_following_the_host() {
+        let shared = Shared::hosted();
+
+        shared.start();
+        assert!(!shared.running());
+        shared.set_running(true);
+        shared.stop_continue();
+        assert!(shared.running());
     }
 }

@@ -27,7 +27,19 @@ IDs: CLAP `org.tr909-emulation.tr909`, VST3 class `Tr909EmuMachine1`, AU `aumu T
   sequencer steps only, so it does nothing to MIDI hits.
 - ROMs come from `$TR909_ROMS` or `~/.tr909/roms` when the plugin is activated, else the stand-ins.
 - Editor: the app's front panel (`panel/`), at a fixed 1200×750. Knobs drive the parameters; keys drive the
-  machine's own sequencer, which runs at the panel's TEMPO.
-- The patterns, tracks, tempo and selection are saved in the host project with the parameters.
+  machine's own sequencer.
+- The patterns, tracks, tempo, tempo mode and selection are saved in the host project with the parameters.
 
-Not yet: the step sequencer synced to host transport.
+## Follow the host
+
+A new instance follows the host's tempo, position, loop and play/stop. SHIFT + TEMPO MODE switches between
+following the host and the internal clock, started by START at the panel's TEMPO. Projects saved before this
+existed stay on the internal clock.
+
+- The step comes from the song position: patterns repeat from the start of the song, so starting halfway through a
+  bar starts halfway through the pattern.
+- A track plays its measures from the start of the song, then is silent, unless CYCLE is on.
+- A new selection takes over at the end of the current pattern.
+- START, STOP/CONT, the TEMPO knob and measure numbers in track play do nothing. MIDI notes still play, on top of the pattern.
+- Steps can only be edited while the host plays, as on the running machine.
+- Hits keep the machine's scan delay, up to 3.84 ms ([timing](./timing)), so they don't sit exactly on the host's grid.

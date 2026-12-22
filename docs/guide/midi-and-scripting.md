@@ -23,6 +23,8 @@ Velocity sets the accent level. Note-off messages are ignored.
 
 ## Follow an external clock
 
+This is about the app. The plugin [follows its host](../plugin#follow-the-host) instead.
+
 Click **SHIFT**, then the key labelled **TEMPO MODE**, to move from the internal clock to MIDI clock. The next step
 is DIN sync, which is not implemented: the clock stops there. Do it once more to return to the internal clock.
 

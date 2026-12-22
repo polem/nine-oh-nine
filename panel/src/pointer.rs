@@ -104,9 +104,9 @@ pub struct Hint {
 }
 
 /// The hint of the key under the pointer, or else of the one held down.
-pub fn hint(camera: &Camera, hover: &Hover, operator: &Operator, running: bool, (width, height): (f32, f32)) -> Option<Hint> {
+pub fn hint(camera: &Camera, hover: &Hover, operator: &Operator, (width, height): (f32, f32)) -> Option<Hint> {
     let hovered = hover.0.filter(|(_, since)| since.elapsed() >= HINT_DELAY).map(|(index, _)| KEYS[index].key);
-    let hint = |key| key_hint(key, operator.mode(), running);
+    let hint = |key| key_hint(key, operator.mode(), &operator.shared);
     // A main key completes the combination of the held key, whose hint then matters more.
     let held = operator.held();
     let key = hovered.filter(|&key| hint(key).is_some() && !(held.is_some() && matches!(key, Key::Main(_)))).or(held)?;
@@ -120,13 +120,13 @@ pub fn hint(camera: &Camera, hover: &Hover, operator: &Operator, running: bool, 
     let key_bottom = top + corners.iter().map(|corner| corner.1).fold(f32::NEG_INFINITY, f32::max) * scale;
     let above = key_top >= HINT_ROOM;
     let anchor = (left + x * scale, if above { key_top } else { key_bottom });
-    let sustain = (!matches!(key, Key::Pattern(_) | Key::Main(_)))
+    let sustain = (!matches!(key, Key::Pattern(_) | Key::Main(_) | Key::TapeSync))
         .then_some("Click: stays down for one combination.\nHold keyboard Shift and click: stays down until you release it.");
     Some(Hint { title, text, sustain, anchor, above })
 }
 
 /// Title and next step for the keys whose effect depends on another key or on the mode.
-fn key_hint(key: Key, mode: Mode, running: bool) -> Option<(&'static str, &'static str)> {
+fn key_hint(key: Key, mode: Mode, shared: &Shared) -> Option<(&'static str, &'static str)> {
     Some(match key {
         Key::Shift => ("SHIFT", "Then click a TRACK or PATTERN key to write it, or a key with an orange label."),
         Key::Clear => ("CLEAR", "In PATTERN WRITE, then click 1–16: clears that pattern when stopped, that instrument when running."),
@@ -139,6 +139,14 @@ fn key_hint(key: Key, mode: Mode, running: bool) -> Option<(&'static str, &'stat
             "Then click 1–16 to pick the instrument, or ENTER for total accent. With keyboard Shift held, click 13 and 14 for the open hi-hat, or both keys of a drum for flams.",
         ),
         Key::TempoStep => ("TEMPO", "In a track mode, then click ENTER to store the tempo in the track, or a TRACK key to recall it."),
+        Key::TapeSync if shared.is_hosted() => (
+            "TEMPO MODE",
+            if shared.follows_host() {
+                "The sequencer follows your DAW. Click SHIFT, then this key, to run it with START at the panel's own TEMPO."
+            } else {
+                "The sequencer runs with START, on its own. Click SHIFT, then this key, to follow your DAW."
+            },
+        ),
         Key::Pattern(_) => (
             "PATTERN",
             "Click to play. To edit steps, click SHIFT, then this key. Hold keyboard Shift and click two of the keys 1–16 to select all the patterns between them.",
@@ -146,9 +154,14 @@ fn key_hint(key: Key, mode: Mode, running: bool) -> Option<(&'static str, &'stat
         Key::Main(_) if mode == Mode::PatternPlay => {
             ("PATTERN PLAY", "These keys pick the pattern to play. To edit its steps, click SHIFT, then the lit PATTERN key, with the machine running.")
         }
-        Key::Main(_) if mode == Mode::PatternWrite && !running => {
-            ("PATTERN WRITE", "Stopped, these keys pick the pattern to write. Click START to edit its steps.")
-        }
+        Key::Main(_) if mode == Mode::PatternWrite && !shared.running() => (
+            "PATTERN WRITE",
+            if shared.follows_host() {
+                "Stopped, these keys pick the pattern to write. Start your DAW to edit its steps."
+            } else {
+                "Stopped, these keys pick the pattern to write. Click START to edit its steps."
+            },
+        ),
         _ => return None,
     })
 }
@@ -174,7 +187,7 @@ mod tests {
         operator.press(Key::InstrumentSelect, false);
         let mut from_behind = Camera::default();
         from_behind.orbit(std::f32::consts::PI / 0.006, 0.0);
-        let above = |camera: &Camera| hint(camera, &Hover::default(), &operator, true, (960.0, 600.0)).unwrap().above;
+        let above = |camera: &Camera| hint(camera, &Hover::default(), &operator, (960.0, 600.0)).unwrap().above;
 
         assert_eq!((above(&Camera::default()), above(&from_behind)), (true, false));
     }

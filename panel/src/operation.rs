@@ -75,7 +75,7 @@ enum Show {
 }
 
 pub struct Operator {
-    shared: Arc<Shared>,
+    pub(crate) shared: Arc<Shared>,
     hold: Option<Hold>,
     entry: Option<Entry>,
     held_key: Option<usize>,
@@ -182,7 +182,7 @@ impl Operator {
             Key::FwdBankI => self.shifted(|this| this.bank(0), |this| this.move_cursor(1)),
             Key::AvailableBankII => self.shifted(|this| this.bank(1), |this| this.show = Show::Available),
             Key::CycleGuide => self.shifted(Self::last_measure, Self::cycle_guide),
-            Key::TapeSync => self.shifted(|this| this.shared.set_tempo_mode(this.shared.tempo_mode().next()), |this| this.hold = None),
+            Key::TapeSync => self.shifted(|this| this.shared.next_tempo_mode(), |this| this.hold = None),
             Key::ExtInst => self.hold = None,
         }
         if hold_key && !matches!(key, Key::Pattern(_) | Key::Track(_)) {
@@ -774,6 +774,16 @@ mod tests {
         press(&mut op, &[Key::Shift, Key::TapeSync, Key::Shift, Key::TapeSync]);
 
         assert_eq!(op.shared.tempo_mode(), TempoMode::Din);
+    }
+
+    #[test]
+    fn in_a_plugin_shift_tempo_mode_switches_between_the_host_and_internal() {
+        let mut op = Operator::new(Arc::new(Shared::hosted()));
+        press(&mut op, &[Key::Shift, Key::TapeSync]);
+        let first = op.shared.tempo_mode();
+        press(&mut op, &[Key::Shift, Key::TapeSync]);
+
+        assert_eq!((first, op.shared.tempo_mode()), (TempoMode::Internal, TempoMode::Midi));
     }
 
     #[test]
