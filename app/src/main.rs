@@ -1,10 +1,8 @@
 mod audio;
 mod control;
 mod midi;
-mod operation;
 mod panel;
 
-use std::borrow::Cow;
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -29,13 +27,7 @@ fn main() {
     control::listen(shared.clone());
     application().run(move |cx: &mut App| {
         keep_memory(shared.clone(), path, cx);
-        cx.text_system()
-            .add_fonts(vec![
-                Cow::Borrowed(include_bytes!("../assets/fonts/PanelDisplay-Bold.ttf").as_slice()),
-                Cow::Borrowed(include_bytes!("../assets/fonts/DSEG7Classic-Bold.ttf").as_slice()),
-            ])
-            .expect("load panel fonts");
-        let bounds = Bounds::centered(None, size(px(1440.), px(850.)), cx);
+        let bounds = Bounds::centered(None, size(px(1440.), px(900.)), cx);
         let window = cx.open_window(
             WindowOptions { window_bounds: Some(WindowBounds::Windowed(bounds)), ..Default::default() },
             |_, cx| cx.new(|cx| panel::Panel::new(shared, cx)),

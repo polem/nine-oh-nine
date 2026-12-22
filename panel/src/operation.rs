@@ -1,6 +1,7 @@
 //! What each front-panel key does in each mode, after the TR-909 Owner's Manual. A mouse holds one key at
 //! a time, so the keys the manual holds down (SHIFT, CLEAR, LAST STEP, SHUFFLE/FLAM, INSTRUMENT SELECT,
-//! TEMPO) latch until their combination completes, and an option-click holds a main key for a two-key press.
+//! TEMPO) latch until their combination completes. Keys clicked with the keyboard's shift down stay held
+//! until it is released.
 
 use std::sync::Arc;
 
@@ -77,6 +78,7 @@ pub struct Operator {
     hold: Option<Hold>,
     entry: Option<Entry>,
     held_key: Option<usize>,
+    sustaining: bool,
     instrument: usize,
     flam_write: bool,
     group: usize,
@@ -105,6 +107,7 @@ impl Operator {
             hold: None,
             entry: None,
             held_key: None,
+            sustaining: false,
             instrument: 0,
             flam_write: false,
             group: selection.first / PATTERNS_PER_GROUP,
@@ -120,8 +123,12 @@ impl Operator {
         self.shared.selection()
     }
 
-    fn mode(&self) -> Mode {
+    pub fn mode(&self) -> Mode {
         self.selection().mode
+    }
+
+    fn writes_steps(&self) -> bool {
+        self.mode() == Mode::PatternWrite && self.shared.running() && !self.shared.tap_write()
     }
 
     fn pattern(&self) -> PatternId {
@@ -150,6 +157,8 @@ impl Operator {
     }
 
     pub fn press(&mut self, key: Key, hold_key: bool) {
+        let hold = self.hold;
+        self.sustaining |= hold_key;
         self.show = Show::Normal;
         if !matches!(key, Key::Main(_) | Key::Enter) {
             self.last_keys = None;
@@ -175,6 +184,20 @@ impl Operator {
             Key::TapeSync => self.shifted(|this| this.shared.set_tempo_mode(this.shared.tempo_mode().next()), |this| this.hold = None),
             Key::ExtInst => self.hold = None,
         }
+        if hold_key && !matches!(key, Key::Pattern(_) | Key::Track(_)) {
+            self.hold = self.hold.or(hold);
+        }
+    }
+
+    /// Lets go of the keys held by the keyboard's shift; a SHIFT sequence stays open for its ENTER.
+    pub fn release(&mut self) {
+        if !std::mem::take(&mut self.sustaining) {
+            return;
+        }
+        self.held_key = None;
+        if self.entry.is_none() {
+            self.hold = None;
+        }
     }
 
     fn toggle(&mut self, hold: Hold) {
@@ -196,11 +219,16 @@ impl Operator {
     }
 
     fn main_key(&mut self, key: usize, hold_key: bool) {
-        if hold_key {
+        let held = self.held_key;
+        if hold_key && self.hold.is_none() && held.is_none() && !self.writes_steps() {
             self.held_key = Some(key);
             return;
         }
-        let held = self.held_key.take();
+        self.held_key = match self.hold {
+            _ if !hold_key => None,
+            Some(_) => Some(key),
+            None => held,
+        };
         match self.hold {
             Some(Hold::Shift) => self.shift_main(key),
             Some(Hold::InstrumentSelect) => {
@@ -240,8 +268,8 @@ impl Operator {
         let mode = self.mode();
         let running = self.shared.running();
         match mode {
-            Mode::PatternWrite if running && self.shared.tap_write() => self.tap(key, held),
-            Mode::PatternWrite if running => self.write_step(key),
+            _ if self.writes_steps() => self.write_step(key),
+            Mode::PatternWrite if running => self.tap(key, held),
             Mode::TrackPlay => self.tap(key, held),
             Mode::PatternPlay | Mode::PatternWrite | Mode::TrackWrite => {
                 let base = self.group * PATTERNS_PER_GROUP;
@@ -474,6 +502,17 @@ impl Operator {
         self.recall();
     }
 
+    pub fn held(&self) -> Option<Key> {
+        self.hold.map(|hold| match hold {
+            Hold::Shift => Key::Shift,
+            Hold::Clear => Key::Clear,
+            Hold::LastStep => Key::LastStep,
+            Hold::ShuffleFlam => Key::ShuffleFlam,
+            Hold::InstrumentSelect => Key::InstrumentSelect,
+            Hold::Tempo => Key::TempoStep,
+        })
+    }
+
     pub fn instrument(&self) -> usize {
         self.instrument
     }
@@ -623,6 +662,49 @@ mod tests {
         press(&mut op, &[Key::Main(0)]);
 
         assert_eq!(op.shared.memory().note(0, 0, 1, 0), Note { on: true, accent: false, flam: true });
+    }
+
+    #[test]
+    fn a_held_instrument_select_takes_several_keys_until_released() {
+        let mut op = operator();
+        op.press(Key::InstrumentSelect, true);
+        op.press(Key::Main(0), true);
+        op.press(Key::Main(12), true);
+        op.press(Key::Main(13), true);
+        let while_held = op.led(Key::InstrumentSelect);
+        op.release();
+
+        assert_eq!((op.instrument(), while_held, op.led(Key::InstrumentSelect)), (OPEN_HI_HAT, Led::On, Led::Off));
+    }
+
+    #[test]
+    fn two_main_keys_clicked_while_holding_select_a_block() {
+        let mut op = operator();
+        op.press(Key::Main(0), true);
+        op.press(Key::Main(4), true);
+
+        assert_eq!((op.selection().first, op.selection().last), (0, 4));
+    }
+
+    #[test]
+    fn steps_are_written_while_shift_is_still_held_after_entering_pattern_write() {
+        let mut op = operator();
+        op.shared.set_running(true);
+        op.press(Key::Shift, true);
+        op.press(Key::Pattern(0), true);
+        op.press(Key::Main(5), true);
+
+        assert_eq!(op.selection().mode, Mode::PatternWrite);
+        assert!(op.shared.memory().note(0, 0, 0, 5).on);
+    }
+
+    #[test]
+    fn releasing_keeps_a_key_latched_by_a_plain_click() {
+        let mut op = operator();
+        op.press(Key::InstrumentSelect, false);
+        op.release();
+
+        assert_eq!(op.led(Key::InstrumentSelect), Led::On);
     }
 
     #[test]

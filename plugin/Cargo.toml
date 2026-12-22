@@ -9,3 +9,5 @@ crate-type = ["cdylib", "lib"]
 [dependencies]
 tr909 = { path = ".." }
 nih_plug = { git = "https://github.com/robbert-vdh/nih-plug.git" }
+nih_plug_egui = { git = "https://github.com/robbert-vdh/nih-plug.git" }
+tr909_panel = { path = "../panel" }

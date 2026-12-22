@@ -1,0 +1,138 @@
+//! Pointer handling on the panel image, letterboxed in a window of any size.
+
+use std::time::{Duration, Instant};
+
+use tr909::machine::{Mode, Shared};
+
+use crate::operation::{Key, Operator};
+use crate::view3d::layout::{self, Hit, IMAGE_HEIGHT, IMAGE_SCALE, IMAGE_WIDTH, KEYS, KnobTarget, image_to_world};
+
+const TEMPO_RANGE: (f32, f32) = (37.0, 290.0);
+/// Pixels of vertical drag for a full knob turn.
+pub const DRAG_PIXELS: f32 = 160.0;
+const HINT_DELAY: Duration = Duration::from_millis(500);
+
+/// Where the letterboxed image sits in the window: left, top and scale.
+pub fn placement(width: f32, height: f32) -> (f32, f32, f32) {
+    let scale = (width / IMAGE_WIDTH as f32).min(height / IMAGE_HEIGHT as f32);
+    ((width - IMAGE_WIDTH as f32 * scale) * 0.5, (height - IMAGE_HEIGHT as f32 * scale) * 0.5, scale)
+}
+
+/// The control under a window position, honouring the image's letterboxing.
+pub fn hit((x, y): (f32, f32), (width, height): (f32, f32)) -> Option<Hit> {
+    let (left, top, scale) = placement(width, height);
+    if scale <= 0.0 {
+        return None;
+    }
+    let x = (x - left) / scale;
+    let y = (y - top) / scale;
+    if x < 0.0 || y < 0.0 || x > IMAGE_WIDTH as f32 || y > IMAGE_HEIGHT as f32 {
+        return None;
+    }
+    let (world_x, world_z) = image_to_world(x, y);
+    layout::hit_test(world_x, world_z)
+}
+
+pub fn knob_position(shared: &Shared, target: KnobTarget) -> f32 {
+    match target {
+        KnobTarget::Voice(section, knob) => shared.knob(section, knob),
+        KnobTarget::TotalAccent => shared.total_accent(),
+        KnobTarget::Tempo => (shared.tempo() - TEMPO_RANGE.0) / (TEMPO_RANGE.1 - TEMPO_RANGE.0),
+        KnobTarget::Volume => shared.volume(),
+    }
+}
+
+pub fn set_knob(shared: &Shared, target: KnobTarget, position: f32) {
+    let position = position.clamp(0.0, 1.0);
+    match target {
+        KnobTarget::Voice(section, knob) => shared.set_knob(section, knob, position),
+        KnobTarget::TotalAccent => shared.set_total_accent(position),
+        KnobTarget::Tempo => shared.set_tempo(TEMPO_RANGE.0 + position * (TEMPO_RANGE.1 - TEMPO_RANGE.0)),
+        KnobTarget::Volume => shared.set_volume(position),
+    }
+}
+
+/// The key under the pointer, and since when.
+#[derive(Default)]
+pub struct Hover(Option<(usize, Instant)>);
+
+impl Hover {
+    pub fn moved(&mut self, hit: Option<Hit>) {
+        let key = match hit {
+            Some(Hit::Key(index)) => Some(index),
+            _ => None,
+        };
+        if key != self.0.map(|(index, _)| index) {
+            self.0 = key.map(|index| (index, Instant::now()));
+        }
+    }
+}
+
+pub struct Hint {
+    pub title: &'static str,
+    pub text: &'static str,
+    pub sustain: Option<&'static str>,
+    /// Top centre of the key, in window pixels.
+    pub anchor: (f32, f32),
+}
+
+/// The hint of the key under the pointer, or else of the one held down.
+pub fn hint(hover: &Hover, operator: &Operator, running: bool, (width, height): (f32, f32)) -> Option<Hint> {
+    let hovered = hover.0.filter(|(_, since)| since.elapsed() >= HINT_DELAY).map(|(index, _)| KEYS[index].key);
+    let hint = |key| key_hint(key, operator.mode(), running);
+    // A main key completes the combination of the held key, whose hint then matters more.
+    let held = operator.held();
+    let key = hovered.filter(|&key| hint(key).is_some() && !(held.is_some() && matches!(key, Key::Main(_)))).or(held)?;
+    let (title, text) = hint(key)?;
+    let spec = KEYS.iter().find(|spec| spec.key == key)?;
+    let (left, top, scale) = placement(width, height);
+    let anchor = (
+        left + (spec.center.0 * IMAGE_SCALE + IMAGE_WIDTH as f32 * 0.5) * scale,
+        top + ((spec.center.1 - spec.depth * 0.5) * IMAGE_SCALE + IMAGE_HEIGHT as f32 * 0.5) * scale,
+    );
+    let sustain = (!matches!(key, Key::Pattern(_) | Key::Main(_)))
+        .then_some("Click: stays down for one combination.\nHold ⇧ and click: stays down until you release ⇧.");
+    Some(Hint { title, text, sustain, anchor })
+}
+
+/// Title and next step for the keys whose effect depends on another key or on the mode.
+fn key_hint(key: Key, mode: Mode, running: bool) -> Option<(&'static str, &'static str)> {
+    Some(match key {
+        Key::Shift => ("SHIFT", "Then click a TRACK or PATTERN key to write it, or a key with an orange label."),
+        Key::Clear => ("CLEAR", "In PATTERN WRITE, then click 1–16: clears that pattern when stopped, that instrument when running."),
+        Key::LastStep => ("LAST STEP", "In PATTERN WRITE, then click 1–16 to set the last step."),
+        Key::ShuffleFlam => {
+            ("SHUFFLE / FLAM", "In PATTERN WRITE, then click 1–7 for the shuffle or 8–16 for the flam. In TRACK PLAY, 1–16 set the MIDI channel.")
+        }
+        Key::InstrumentSelect => (
+            "INSTRUMENT SELECT",
+            "Then click 1–16 to pick the instrument, or ENTER for total accent. With ⇧ held, click 13 and 14 for the open hi-hat, or both keys of a drum for flams.",
+        ),
+        Key::TempoStep => ("TEMPO", "In a track mode, then click ENTER to store the tempo in the track, or a TRACK key to recall it."),
+        Key::Pattern(_) => (
+            "PATTERN",
+            "Click to play. To edit steps, click SHIFT, then this key. Hold ⇧ and click two of the keys 1–16 to select all the patterns between them.",
+        ),
+        Key::Main(_) if mode == Mode::PatternPlay => {
+            ("PATTERN PLAY", "These keys pick the pattern to play. To edit its steps, click SHIFT, then the lit PATTERN key, with the machine running.")
+        }
+        Key::Main(_) if mode == Mode::PatternWrite && !running => {
+            ("PATTERN WRITE", "Stopped, these keys pick the pattern to write. Click START to edit its steps.")
+        }
+        _ => return None,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_click_lands_on_the_key_drawn_under_it_in_a_letterboxed_window() {
+        let select = KEYS.iter().position(|spec| spec.key == Key::InstrumentSelect).unwrap();
+        // At 2560×1440 the image is 2304×1440, 128 px from the left edge.
+        let position = (128.0 + 176.0 * 1.6, 737.0 * 1.6);
+
+        assert_eq!(hit(position, (2560.0, 1440.0)), Some(Hit::Key(select)));
+    }
+}

@@ -24,7 +24,10 @@ IDs: CLAP `org.tr909-emulation.tr909`, VST3 class `Tr909EmuMachine1`, AU `aumu T
   jack on both channels: mono buses make clap-wrapper's AUv2 offer mono on the main bus, which fails auval.
 - Parameters: every panel knob (`<section>_<knob>` ids, e.g. `snare_drum_snappy`), TOTAL ACCENT and VOLUME.
   Only VOLUME is smoothed; knobs reach the circuits at most 64 samples apart. TOTAL ACCENT scales accented
-  sequencer steps only, so it does nothing to MIDI hits until the sequencer is hosted.
+  sequencer steps only, so it does nothing to MIDI hits.
 - ROMs come from `$TR909_ROMS` or `~/.tr909/roms` when the plugin is activated, else the stand-ins.
+- Editor: the app's front panel (`panel/`), at a fixed 1200×750. Knobs drive the parameters; keys drive the
+  machine's own sequencer, which runs at the panel's TEMPO.
+- The patterns, tracks, tempo and selection are saved in the host project with the parameters.
 
-Not yet: the step sequencer synced to host transport, and an editor (hosts show their generic one).
+Not yet: the step sequencer synced to host transport.

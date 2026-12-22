@@ -1,0 +1,342 @@
+//! Where every control sits on the real-sized panel, in world units (one unit is one design pixel).
+
+use std::sync::LazyLock;
+
+use crate::operation::Key;
+
+/// The camera looks straight down and shows this much of the table, at 1440×900 logical pixels.
+pub const WORLD_WIDTH: f32 = 1536.0;
+pub const IMAGE_WIDTH: u32 = 1440;
+pub const IMAGE_HEIGHT: u32 = 900;
+/// Logical image pixels per world unit at panel height.
+pub const IMAGE_SCALE: f32 = IMAGE_WIDTH as f32 / WORLD_WIDTH;
+
+/// Top-left of the printed content, matching the 1210×767 design canvas.
+pub const X0: f32 = -605.0;
+pub const Z0: f32 = -384.0;
+pub const CONTENT_WIDTH: f32 = 1210.0;
+
+/// Top and bottom of the painted top panel.
+pub const PANEL_HALF_W: f32 = 646.0;
+pub const PANEL_HALF_D: f32 = 440.0;
+/// Top and bottom of the wooden cheeks.
+pub const DEVICE_HALF_W: f32 = 702.0;
+pub const WOOD_TOP: f32 = 7.0;
+pub const BODY_BOTTOM: f32 = -52.0;
+
+pub const STEP_PITCH: f32 = 68.0;
+pub const SECTION_WIDTH: f32 = 134.0;
+pub const SMALL_PITCH: f32 = 35.0;
+
+pub fn at(x: f32, z: f32) -> (f32, f32) {
+    (X0 + x, Z0 + z)
+}
+
+pub fn image_to_world(x: f32, y: f32) -> (f32, f32) {
+    ((x - IMAGE_WIDTH as f32 * 0.5) / IMAGE_SCALE, (y - IMAGE_HEIGHT as f32 * 0.5) / IMAGE_SCALE)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum KnobTarget {
+    Voice(usize, usize),
+    TotalAccent,
+    Tempo,
+    Volume,
+}
+
+pub type KnobCell = Option<(&'static str, KnobTarget)>;
+
+pub const fn knob(label: &'static str, section: usize, index: usize) -> KnobCell {
+    Some((label, KnobTarget::Voice(section, index)))
+}
+
+pub const STRIP: [(&str, [KnobCell; 4]); 9] = [
+    ("TOTAL ACCENT", [None, None, Some(("", KnobTarget::TotalAccent)), None]),
+    ("BASS DRUM", [knob("TUNE", 0, 0), knob("LEVEL", 0, 1), knob("ATTACK", 0, 2), knob("DECAY", 0, 3)]),
+    ("SNARE DRUM", [knob("TUNE", 1, 0), knob("LEVEL", 1, 1), knob("TONE", 1, 2), knob("SNAPPY", 1, 3)]),
+    ("LOW TOM", [knob("TUNE", 2, 0), knob("LEVEL", 2, 1), knob("DECAY", 2, 2), None]),
+    ("MID TOM", [knob("TUNE", 3, 0), knob("LEVEL", 3, 1), knob("DECAY", 3, 2), None]),
+    ("HI TOM", [knob("TUNE", 4, 0), knob("LEVEL", 4, 1), knob("DECAY", 4, 2), None]),
+    ("RIM SHOT  HAND CLAP", [knob("LEVEL", 5, 0), knob("LEVEL", 6, 0), None, None]),
+    ("HI HAT", [None, knob("LEVEL", 7, 0), knob("CH DECAY", 7, 1), knob("OH DECAY", 7, 2)]),
+    ("CYMBAL", [knob("LEVEL", 8, 0), knob("LEVEL", 9, 0), knob("CRASH  TUNE", 8, 1), knob("RIDE  TUNE", 9, 1)]),
+];
+
+#[derive(Clone, Copy, Debug)]
+pub struct KnobSpec {
+    pub target: KnobTarget,
+    pub center: (f32, f32),
+    pub big: bool,
+}
+
+/// The strip's knobs in reading order, then TEMPO and VOLUME.
+pub static KNOBS: LazyLock<Vec<KnobSpec>> = LazyLock::new(|| {
+    let mut knobs = Vec::new();
+    for (section, (_, cells)) in STRIP.iter().enumerate() {
+        for (cell, entry) in cells.iter().enumerate() {
+            if let Some((_, target)) = entry {
+                let column = cell % 2;
+                let row = cell / 2;
+                let center = at(134.0 * section as f32 + 34.0 + 66.0 * column as f32, 321.0 + 68.0 * row as f32);
+                knobs.push(KnobSpec { target: *target, center, big: false });
+            }
+        }
+    }
+    knobs.push(KnobSpec { target: KnobTarget::Tempo, center: at(352.0, 497.3), big: true });
+    knobs.push(KnobSpec { target: KnobTarget::Volume, center: at(1168.0, 499.35), big: true });
+    knobs
+});
+
+pub fn knob_radius(big: bool) -> f32 {
+    if big { 34.0 } else { 18.5 }
+}
+
+pub fn knob_tick_count(big: bool) -> usize {
+    if big { 41 } else { 7 }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum KeyKind {
+    Step,
+    Big,
+    Small,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct LedSpec {
+    pub offset: (f32, f32),
+    pub width: f32,
+    pub depth: f32,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct KeySpec {
+    pub key: Key,
+    pub center: (f32, f32),
+    pub kind: KeyKind,
+    pub width: f32,
+    pub depth: f32,
+    pub height: f32,
+    pub led: Option<LedSpec>,
+}
+
+pub struct SmallKeyDesc {
+    pub top: &'static [&'static str],
+    pub bottom: &'static str,
+    pub key: Key,
+}
+
+pub struct KeyGroup {
+    pub title: &'static str,
+    pub keys: &'static [SmallKeyDesc],
+    pub bands: &'static [(&'static [&'static str], usize)],
+}
+
+pub const KEY_GROUPS: [KeyGroup; 4] = [
+    KeyGroup {
+        title: "TRACK PLAY",
+        keys: &[
+            SmallKeyDesc { top: &[], bottom: "1", key: Key::Track(0) },
+            SmallKeyDesc { top: &[], bottom: "2", key: Key::Track(1) },
+            SmallKeyDesc { top: &[], bottom: "3", key: Key::Track(2) },
+            SmallKeyDesc { top: &[], bottom: "4", key: Key::Track(3) },
+        ],
+        bands: &[(&["TRACK  WRITE"], 4)],
+    },
+    KeyGroup {
+        title: "PATTERN PLAY",
+        keys: &[
+            SmallKeyDesc { top: &[], bottom: "1", key: Key::Pattern(0) },
+            SmallKeyDesc { top: &[], bottom: "2", key: Key::Pattern(1) },
+            SmallKeyDesc { top: &[], bottom: "3", key: Key::Pattern(2) },
+            SmallKeyDesc { top: &[], bottom: "", key: Key::ExtInst },
+        ],
+        bands: &[(&["PATTERN  WRITE"], 3), (&["EXT", "INST"], 1)],
+    },
+    KeyGroup {
+        title: "",
+        keys: &[
+            SmallKeyDesc { top: &["TEMPO"], bottom: "STEP", key: Key::TempoStep },
+            SmallKeyDesc { top: &["BACK"], bottom: "TAP", key: Key::BackTap },
+            SmallKeyDesc { top: &["FWD"], bottom: "I", key: Key::FwdBankI },
+            SmallKeyDesc { top: &["AVAILABLE", "MEAS"], bottom: "II", key: Key::AvailableBankII },
+        ],
+        bands: &[(&["PATTERN WRITE", "MODE"], 2), (&["BANK"], 2)],
+    },
+    KeyGroup {
+        title: "",
+        keys: &[
+            SmallKeyDesc { top: &["CYCLE", "/GUIDE"], bottom: "", key: Key::CycleGuide },
+            SmallKeyDesc { top: &["TAPE", "SYNC"], bottom: "", key: Key::TapeSync },
+        ],
+        bands: &[(&["LAST", "MEAS"], 1), (&["TEMPO", "MODE"], 1)],
+    },
+];
+
+pub const KEY_GROUP_X: [f32; 4] = [436.0, 606.0, 776.0, 946.0];
+/// Top of the small keys under each key group's caption, before the 3 px gap.
+const GROUP_KEY_TOP: f32 = 479.0;
+
+pub const FUNCTION_BOX: (f32, f32, f32, f32) = (0.0, 561.0, 98.0, 214.0);
+pub const FUNCTION_LABELS: [(&str, [&str; 2]); 6] = [
+    ("last", ["LAST STEP", ""]),
+    ("scale", ["SCALE", ""]),
+    ("shuffle", ["SHUFFLE", "/FLAM"]),
+    ("clear", ["CLEAR", ""]),
+    ("select", ["INSTRUMENT", "SELECT"]),
+    ("shift", ["SHIFT", ""]),
+];
+const FUNCTION_KEYS: [Key; 6] = [Key::LastStep, Key::Scale, Key::ShuffleFlam, Key::Clear, Key::InstrumentSelect, Key::Shift];
+/// Centre of each of the function-box keys, row by row.
+pub const FUNCTION_KEY_CENTERS: [(f32, f32); 6] = [
+    (26.5, 590.5),
+    (71.5, 590.5),
+    (26.5, 636.125),
+    (71.5, 636.125),
+    (26.5, 690.375),
+    (71.5, 690.375),
+];
+
+pub const SCALE_BANDS_TOP: f32 = 561.0;
+pub const SCALE_BAND_HEIGHT: f32 = 22.0;
+pub const SCALE_BAND_WIDTH: f32 = 16.0;
+pub const STEP_KEY_CENTER_Z: f32 = 693.0;
+
+/// Scale band layout: the scale, its group lengths and the keys that carry a note, top to bottom.
+pub const SCALES: [(tr909::memory::Scale, &[usize], &[usize]); 4] = [
+    (tr909::memory::Scale::SixteenthTriplet, &[6, 6, 4], &[0, 2, 4, 6, 8, 10, 12, 14]),
+    (tr909::memory::Scale::EighthTriplet, &[3, 3, 3, 3, 3, 1], &[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]),
+    (tr909::memory::Scale::ThirtySecond, &[8, 8], &[0, 8]),
+    (tr909::memory::Scale::Sixteenth, &[4, 4, 4, 4], &[0, 4, 8, 12]),
+];
+pub const KEY_FUNCTIONS: [&str; 16] =
+    ["1", "2", "3", "4", "5", "6", "7", "8", "9", "0", "COPY", "INS", "DEL", "SAVE", "VERIFY", "LOAD"];
+pub const INSTRUMENT_LABELS: [&[&str]; 8] = [
+    &["BASS DRUM"],
+    &["SNARE DRUM"],
+    &["LOW TOM"],
+    &["MID TOM"],
+    &["HI TOM"],
+    &["RIM SHOT", "HAND CLAP"],
+    &["CLOSED", "OPEN", "CLOSED"],
+    &["CRASH", "RIDE"],
+];
+pub const INSTRUMENT_GROUPS: [[usize; 2]; 8] = [[0, 0], [1, 1], [2, 2], [3, 3], [4, 4], [5, 6], [7, 7], [9, 10]];
+
+pub fn scale_led_center(row: usize) -> (f32, f32) {
+    at(104.5, SCALE_BANDS_TOP + 8.0 + SCALE_BAND_HEIGHT * row as f32)
+}
+
+pub fn step_key_center(index: usize) -> (f32, f32) {
+    at(146.0 + STEP_PITCH * index as f32, STEP_KEY_CENTER_Z)
+}
+
+/// Every physical key in geometry/state order: 16 step keys, START, STOP, ENTER, the six
+/// function-box keys and the fourteen key-group keys.
+pub static KEYS: LazyLock<Vec<KeySpec>> = LazyLock::new(|| {
+    let mut keys = Vec::new();
+    let step_led = Some(LedSpec { offset: (0.0, -16.5), width: 15.0, depth: 6.2 });
+    for step in 0..16 {
+        keys.push(KeySpec {
+            key: Key::Main(step),
+            center: step_key_center(step),
+            kind: KeyKind::Step,
+            width: 53.0,
+            depth: 53.0,
+            height: 10.0,
+            led: step_led,
+        });
+    }
+    for (key, center, led) in [
+        (Key::Start, at(36.0, 492.4), None),
+        (Key::StopCont, at(108.0, 492.4), None),
+        (Key::Enter, at(1058.0, 500.7), Some(LedSpec { offset: (0.0, -16.0), width: 14.0, depth: 6.0 })),
+    ] {
+        keys.push(KeySpec {
+            key,
+            center,
+            kind: KeyKind::Big,
+            width: 54.0,
+            depth: 54.0,
+            height: 11.0,
+            led,
+        });
+    }
+    for (index, &(x, z)) in FUNCTION_KEY_CENTERS.iter().enumerate() {
+        keys.push(KeySpec {
+            key: FUNCTION_KEYS[index],
+            center: at(x, z),
+            kind: KeyKind::Small,
+            width: 23.0,
+            depth: 23.0,
+            height: 6.0,
+            led: Some(LedSpec { offset: (0.0, 0.0), width: 9.0, depth: 4.6 }),
+        });
+    }
+    for (group, description) in KEY_GROUPS.iter().enumerate() {
+        for (column, key) in description.keys.iter().enumerate() {
+            keys.push(KeySpec {
+                key: key.key,
+                center: at(KEY_GROUP_X[group] + 17.5 + SMALL_PITCH * column as f32, GROUP_KEY_TOP + 11.5),
+                kind: KeyKind::Small,
+                width: 23.0,
+                depth: 23.0,
+                height: 6.0,
+                led: Some(LedSpec { offset: (0.0, 0.0), width: 9.0, depth: 4.6 }),
+            });
+        }
+    }
+    keys
+});
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Hit {
+    Knob(usize),
+    Key(usize),
+}
+
+/// Hit-testing uses the panel plane: the camera is straight down and the controls stand close
+/// to the panel, so their bases are within a hair of their tops.
+pub fn hit_test(x: f32, z: f32) -> Option<Hit> {
+    for (index, key) in KEYS.iter().enumerate() {
+        if (x - key.center.0).abs() <= key.width * 0.5 + 1.0 && (z - key.center.1).abs() <= key.depth * 0.5 + 1.0 {
+            return Some(Hit::Key(index));
+        }
+    }
+    for (index, knob) in KNOBS.iter().enumerate().rev() {
+        let radius = knob_radius(knob.big) + 5.0;
+        let dx = x - knob.center.0;
+        let dz = z - knob.center.1;
+        if dx * dx + dz * dz <= radius * radius {
+            return Some(Hit::Knob(index));
+        }
+    }
+    None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_control_centre_hits_itself() {
+        for (index, knob) in KNOBS.iter().enumerate() {
+            assert_eq!(hit_test(knob.center.0, knob.center.1), Some(Hit::Knob(index)), "knob {:?}", knob.target);
+        }
+        for (index, key) in KEYS.iter().enumerate() {
+            assert_eq!(hit_test(key.center.0, key.center.1), Some(Hit::Key(index)), "key {:?}", key.key);
+        }
+    }
+
+    #[test]
+    fn pointer_round_trips_through_the_overhead_camera() {
+        let knob = KNOBS.iter().find(|knob| knob.target == KnobTarget::Tempo).unwrap();
+        let image_x = IMAGE_WIDTH as f32 * 0.5 + knob.center.0 * IMAGE_SCALE;
+        let image_y = IMAGE_HEIGHT as f32 * 0.5 + knob.center.1 * IMAGE_SCALE;
+        let (world_x, world_z) = image_to_world(image_x, image_y);
+        assert!((world_x - knob.center.0).abs() < 0.001);
+        assert!((world_z - knob.center.1).abs() < 0.001);
+        assert_eq!(hit_test(world_x, world_z), Some(Hit::Knob(KNOBS.iter().position(|k| k.target == KnobTarget::Tempo).unwrap())));
+        assert_eq!(hit_test(-740.0, 450.0), None, "letterbox margin is not part of the device");
+    }
+}

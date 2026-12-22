@@ -373,6 +373,24 @@ impl Memory {
         }
         Some(memory)
     }
+
+    /// Takes over the contents of `other`, in place.
+    pub fn restore(&self, other: &Self) {
+        for (to, from) in self.patterns.iter().zip(&other.patterns) {
+            for (to, from) in to.lanes.iter().zip(&from.lanes) {
+                to.store(from.load(Relaxed), Relaxed);
+            }
+            to.settings.store(from.settings.load(Relaxed), Relaxed);
+        }
+        for (to, from) in self.tracks.iter().zip(&other.tracks) {
+            for (to, from) in to.measures.iter().zip(&from.measures) {
+                to.store(from.load(Relaxed), Relaxed);
+            }
+            to.len.store(from.len.load(Relaxed), Relaxed);
+            to.tempo.store(from.tempo.load(Relaxed), Relaxed);
+        }
+        self.touch();
+    }
 }
 
 #[cfg(test)]

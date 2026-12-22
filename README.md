@@ -5,7 +5,8 @@ notes' schematics and checked against ngspice netlists (`spice/`); the sequencer
 timing, accent and shuffle logic. See `docs/fidelity-audit.md` for what is verified and what is still open.
 
 - `src/`: the voices and the machine.
-- `app/`: front-panel app with the step sequencer, control pipe and MIDI input.
+- `panel/`: the front panel's 3D view and key logic, shared by the app and the plugin.
+- `app/`: overhead 3D view of the front panel with the step sequencer, control pipe and MIDI input.
 - `plugin/`: CLAP, VST3 and AUv2 instrument (`docs/plugin.md`).
 
 The hi-hat and cymbal voices need dumps of the original sample ROMs in `~/.tr909/roms/{hihat,crash,ride}.bin`.
@@ -16,4 +17,4 @@ Not affiliated with or endorsed by Roland. TR-909 is a trademark of Roland Corpo
 ## License
 
 MIT (`LICENSE`). The VST3 build links nih-plug's GPLv3 VST3 bindings, so a distributed VST3 binary is GPLv3.
-Fonts: see `app/assets/fonts/README.md`.
+Fonts: see `panel/assets/fonts/README.md`.

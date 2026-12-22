@@ -9,4 +9,9 @@ edition = "2024"
 debug = false
 
 [workspace]
-members = ["plugin", "xtask", "app"]
+members = ["plugin", "xtask", "app", "panel"]
+
+# baseview 9a0b42c without the extra `retain` in src/gl/macos.rs that leaks the OpenGL view, about 140 MB, each
+# time the editor closes.
+[patch."https://github.com/RustAudio/baseview.git"]
+baseview = { path = "vendor/baseview" }

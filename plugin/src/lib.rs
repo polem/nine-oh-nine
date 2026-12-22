@@ -1,16 +1,22 @@
-use std::sync::Arc;
+mod editor;
 
+use std::collections::BTreeMap;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use nih_plug::params::persist::{deserialize_field, serialize_field};
 use nih_plug::prelude::*;
-use tr909::machine::{self, Machine, OUTPUTS, SECTIONS, Shared};
+use tr909::machine::{self, Machine, Mode, OUTPUTS, SECTIONS, Selection, Shared};
+use tr909::memory::Memory;
 use tr909::midi::{Event, key_track};
 use tr909::rom_voice::{Roms, rom_dir};
+use tr909_panel::view3d::layout::KnobTarget;
 
 /// Longest render between parameter updates, so VOLUME's smoothing steps every 64 samples at most.
 const MAX_BLOCK: usize = 64;
 
 pub struct Tr909 {
     params: Arc<Tr909Params>,
-    shared: Arc<Shared>,
     machine: Option<Machine>,
 }
 
@@ -19,6 +25,10 @@ pub struct Tr909Params {
     knobs: Vec<FloatParam>,
     total_accent: FloatParam,
     volume: FloatParam,
+    /// The sequencer's memory, tempo and selection are saved with the parameters.
+    shared: Arc<Shared>,
+    /// Set when a saved state replaced the selection the editor works on.
+    restored: AtomicBool,
 }
 
 fn knob(name: String, default: f32) -> FloatParam {
@@ -41,6 +51,8 @@ impl Default for Tr909Params {
             knobs,
             total_accent: knob("TOTAL ACCENT".into(), shared.total_accent()),
             volume: knob("VOLUME".into(), shared.volume()).with_smoother(SmoothingStyle::Linear(10.0)),
+            shared: Arc::new(shared),
+            restored: AtomicBool::new(false),
         }
     }
 }
@@ -55,10 +67,57 @@ unsafe impl Params for Tr909Params {
             .map(|(id, param)| (id.to_string(), param.as_ptr(), String::new()));
         knobs.chain(master).collect()
     }
+
+    fn serialize_fields(&self) -> BTreeMap<String, String> {
+        let Selection { mode, bank, first, last, track } = self.shared.selection();
+        let plays_track = matches!(mode, Mode::TrackPlay | Mode::TrackWrite);
+        [
+            ("memory", serialize_field(&self.shared.memory().to_bytes())),
+            ("tempo", serialize_field(&self.shared.tempo())),
+            ("selection", serialize_field(&(plays_track, [bank, first, last, track]))),
+        ]
+        .map(|(name, field)| (name.to_string(), field.expect("plain numbers serialize")))
+        .into()
+    }
+
+    fn deserialize_fields(&self, serialized: &BTreeMap<String, String>) {
+        let field = |name: &str| serialized.get(name).map(String::as_str);
+        if let Some(memory) = field("memory").and_then(|f| Memory::from_bytes(&deserialize_field::<Vec<u8>>(f).ok()?)) {
+            self.shared.memory().restore(&memory);
+        }
+        if let Some(tempo) = field("tempo").and_then(|f| deserialize_field(f).ok()) {
+            self.shared.set_tempo(tempo);
+        }
+        if let Some((plays_track, [bank, first, last, track])) =
+            field("selection").and_then(|f| deserialize_field::<(bool, [usize; 4])>(f).ok())
+        {
+            let mode = if plays_track { Mode::TrackPlay } else { Mode::PatternPlay };
+            self.shared.select(Selection { mode, bank, first, last, track });
+        }
+        self.restored.store(true, Ordering::Release);
+    }
 }
 
 impl Tr909Params {
-    fn apply(&self, shared: &Shared, samples: usize) {
+    /// The parameter behind a panel knob; TEMPO has none, tracks recall it from the memory.
+    fn knob(&self, target: KnobTarget) -> Option<&FloatParam> {
+        match target {
+            KnobTarget::Voice(section, knob) => {
+                let first: usize = SECTIONS[..section].iter().map(|s| s.knobs.len()).sum();
+                Some(&self.knobs[first + knob])
+            }
+            KnobTarget::TotalAccent => Some(&self.total_accent),
+            KnobTarget::Volume => Some(&self.volume),
+            KnobTarget::Tempo => None,
+        }
+    }
+
+    fn take_restored(&self) -> bool {
+        self.restored.swap(false, Ordering::Acquire)
+    }
+
+    fn apply(&self, samples: usize) {
+        let shared = &self.shared;
         let mut knobs = self.knobs.iter();
         for (section, spec) in SECTIONS.iter().enumerate() {
             for (knob, param) in (0..spec.knobs.len()).zip(&mut knobs) {
@@ -72,7 +131,7 @@ impl Tr909Params {
 
 impl Default for Tr909 {
     fn default() -> Self {
-        Self { params: Arc::new(Tr909Params::default()), shared: Arc::new(Shared::default()), machine: None }
+        Self { params: Arc::new(Tr909Params::default()), machine: None }
     }
 }
 
@@ -105,6 +164,10 @@ impl Plugin for Tr909 {
         self.params.clone()
     }
 
+    fn editor(&mut self, _async_executor: AsyncExecutor<Self>) -> Option<Box<dyn Editor>> {
+        editor::create(self.params.clone())
+    }
+
     fn initialize(
         &mut self,
         _layout: &AudioIOLayout,
@@ -112,7 +175,7 @@ impl Plugin for Tr909 {
         _context: &mut impl InitContext<Self>,
     ) -> bool {
         let rate = buffer_config.sample_rate as f64;
-        self.machine = Some(Machine::new(rate, self.shared.clone(), machine::voices(rate, Roms::load(&rom_dir()))));
+        self.machine = Some(Machine::new(rate, self.params.shared.clone(), machine::voices(rate, Roms::load(&rom_dir()))));
         true
     }
 
@@ -141,7 +204,7 @@ impl Plugin for Tr909 {
                 next = context.next_event();
             }
             let to = next.map_or(len, |e| e.timing() as usize).min(len).min(from + MAX_BLOCK);
-            self.params.apply(&self.shared, to - from);
+            self.params.apply(to - from);
             machine.render_outputs(&mut left[from..to], |index, outputs| {
                 // A host that leaves an output unconnected passes it empty.
                 for (jack, sample) in aux.outputs.iter_mut().zip(outputs) {
@@ -190,11 +253,11 @@ mod tests {
     #[test]
     fn knob_parameters_drive_their_panel_knobs() {
         let params = Tr909Params::default();
-        let shared = Shared::default();
+        let shared = &params.shared;
         shared.set_knob(0, 3, 0.0);
         shared.set_knob(7, 2, 0.0);
 
-        params.apply(&shared, 1);
+        params.apply(1);
 
         assert_eq!(shared.knob(0, 3), 0.75);
         assert_eq!(shared.knob(7, 2), 0.5);
@@ -202,5 +265,21 @@ mod tests {
         assert_eq!(ids[3], "BASS DRUM/bass_drum_decay");
         assert_eq!(ids[21], "HI-HAT/hi_hat_oh_decay");
         assert_eq!(ids[26..], ["/total_accent", "/volume"]);
+    }
+
+    #[test]
+    fn a_saved_project_brings_back_the_patterns_tempo_and_selection() {
+        let saved = Tr909Params::default();
+        let selection = Selection { bank: 1, first: 5, last: 6, ..Selection::default() };
+        saved.shared.select(selection);
+        saved.shared.toggle_step(0, 4);
+        saved.shared.set_tempo(138.0);
+
+        let loaded = Tr909Params::default();
+        loaded.deserialize_fields(&saved.serialize_fields());
+
+        assert_eq!(loaded.shared.selection(), selection);
+        assert!(loaded.shared.step(0, 4));
+        assert_eq!(loaded.shared.tempo(), 138.0);
     }
 }

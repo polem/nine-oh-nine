@@ -1,0 +1,13 @@
+[package]
+name = "tr909_panel"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+tr909 = { path = ".." }
+wgpu = { version = "31", default-features = false, features = ["std", "metal", "gles", "wgsl"] }
+pollster = "0.4"
+bytemuck = { version = "1", features = ["derive"] }
+tiny-skia = "0.12"
+ab_glyph = "0.2"
+fontdb = "0.24"
