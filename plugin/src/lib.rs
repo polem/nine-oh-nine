@@ -6,8 +6,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use nih_plug::params::persist::{deserialize_field, serialize_field};
 use nih_plug::prelude::*;
-use tr909::machine::{self, Machine, Mode, OUTPUTS, SECTIONS, Selection, Shared};
-use tr909::memory::Memory;
+use tr909::machine::{self, Machine, Mode, OUTPUTS, SECTIONS, Selection, Shared, TempoMode, knob_offset};
+use tr909::memory::{BANKS, Memory, PATTERNS, TRACKS};
 use tr909::midi::{Event, key_track};
 use tr909::rom_voice::{Roms, rom_dir};
 use tr909_panel::view3d::layout::KnobTarget;
@@ -90,6 +90,10 @@ unsafe impl Params for Tr909Params {
         }
         if let Some((plays_track, [bank, first, last, track])) =
             field("selection").and_then(|f| deserialize_field::<(bool, [usize; 4])>(f).ok())
+            && bank < BANKS
+            && first <= last
+            && last < PATTERNS
+            && track < TRACKS
         {
             let mode = if plays_track { Mode::TrackPlay } else { Mode::PatternPlay };
             self.shared.select(Selection { mode, bank, first, last, track });
@@ -102,10 +106,7 @@ impl Tr909Params {
     /// The parameter behind a panel knob; TEMPO has none, tracks recall it from the memory.
     fn knob(&self, target: KnobTarget) -> Option<&FloatParam> {
         match target {
-            KnobTarget::Voice(section, knob) => {
-                let first: usize = SECTIONS[..section].iter().map(|s| s.knobs.len()).sum();
-                Some(&self.knobs[first + knob])
-            }
+            KnobTarget::Voice(section, knob) => Some(&self.knobs[knob_offset(section) + knob]),
             KnobTarget::TotalAccent => Some(&self.total_accent),
             KnobTarget::Volume => Some(&self.volume),
             KnobTarget::Tempo => None,
@@ -125,6 +126,8 @@ impl Tr909Params {
             }
         }
         shared.set_total_accent(self.total_accent.value());
+        // nih-plug passes no MIDI clock on, so the machine would wait forever in the other modes.
+        shared.set_tempo_mode(TempoMode::Internal);
         shared.set_volume(self.volume.smoothed.next_step(samples as u32));
     }
 }
@@ -281,5 +284,14 @@ mod tests {
         assert_eq!(loaded.shared.selection(), selection);
         assert!(loaded.shared.step(0, 4));
         assert_eq!(loaded.shared.tempo(), 138.0);
+    }
+
+    #[test]
+    fn a_saved_selection_past_the_pattern_memory_is_ignored() {
+        let params = Tr909Params::default();
+
+        params.deserialize_fields(&BTreeMap::from([("selection".into(), "[false,[1,60,60,0]]".into())]));
+
+        assert_eq!(params.shared.selection(), Selection::default());
     }
 }

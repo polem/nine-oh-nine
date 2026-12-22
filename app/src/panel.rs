@@ -10,19 +10,13 @@ use gpui::{
 use image::{Frame, RgbaImage};
 use tr909::machine::Shared;
 use tr909_panel::operation::Operator;
-use tr909_panel::pointer::{self, DRAG_PIXELS, Hover, knob_position, placement, set_knob};
+use tr909_panel::pointer::{self, Drag, Hover, knob_position, placement, set_knob};
 use tr909_panel::view3d::layout::{Hit, IMAGE_HEIGHT, IMAGE_WIDTH, KEYS, KNOBS};
 use tr909_panel::view3d::{FRAME_HEIGHT, FRAME_WIDTH, PixelOrder, View3d, ViewState};
 
 const BACKDROP: u32 = 0x090b10;
 const HINT_WIDTH: f32 = 320.0;
 const HINT_MARGIN: f32 = 8.0;
-
-struct Drag {
-    knob: usize,
-    start_y: Pixels,
-    start_position: f32,
-}
 
 pub struct Panel {
     shared: Arc<Shared>,
@@ -55,8 +49,9 @@ impl Panel {
         }
         match hit(event.position, window.viewport_size()) {
             Some(Hit::Knob(index)) => {
-                let start_position = knob_position(&self.shared, KNOBS[index].target);
-                self.drag = Some(Drag { knob: index, start_y: event.position.y, start_position });
+                let target = KNOBS[index].target;
+                let start_position = knob_position(&self.shared, target);
+                self.drag = Some(Drag { target, start_y: f32::from(event.position.y), start_position });
             }
             Some(Hit::Key(index)) => {
                 self.operator.press(KEYS[index].key, event.modifiers.shift);
@@ -71,8 +66,7 @@ impl Panel {
             self.hover.moved(hit(event.position, window.viewport_size()));
             return;
         };
-        let delta = f32::from(drag.start_y - event.position.y) / DRAG_PIXELS;
-        set_knob(&self.shared, KNOBS[drag.knob].target, drag.start_position + delta);
+        set_knob(&self.shared, drag.target, drag.position(f32::from(event.position.y)));
         cx.notify();
     }
 

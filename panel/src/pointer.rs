@@ -2,14 +2,13 @@
 
 use std::time::{Duration, Instant};
 
-use tr909::machine::{Mode, Shared};
+use tr909::machine::{Mode, Shared, TEMPO_RANGE};
 
 use crate::operation::{Key, Operator};
 use crate::view3d::layout::{self, Hit, IMAGE_HEIGHT, IMAGE_SCALE, IMAGE_WIDTH, KEYS, KnobTarget, image_to_world};
 
-const TEMPO_RANGE: (f32, f32) = (37.0, 290.0);
 /// Pixels of vertical drag for a full knob turn.
-pub const DRAG_PIXELS: f32 = 160.0;
+const DRAG_PIXELS: f32 = 160.0;
 const HINT_DELAY: Duration = Duration::from_millis(500);
 
 /// Where the letterboxed image sits in the window: left, top and scale.
@@ -43,12 +42,25 @@ pub fn knob_position(shared: &Shared, target: KnobTarget) -> f32 {
 }
 
 pub fn set_knob(shared: &Shared, target: KnobTarget, position: f32) {
-    let position = position.clamp(0.0, 1.0);
     match target {
         KnobTarget::Voice(section, knob) => shared.set_knob(section, knob, position),
         KnobTarget::TotalAccent => shared.set_total_accent(position),
         KnobTarget::Tempo => shared.set_tempo(TEMPO_RANGE.0 + position * (TEMPO_RANGE.1 - TEMPO_RANGE.0)),
         KnobTarget::Volume => shared.set_volume(position),
+    }
+}
+
+/// A knob held by the pointer.
+pub struct Drag {
+    pub target: KnobTarget,
+    pub start_y: f32,
+    pub start_position: f32,
+}
+
+impl Drag {
+    /// The knob's position once the pointer is at `y`.
+    pub fn position(&self, y: f32) -> f32 {
+        (self.start_position + (self.start_y - y) / DRAG_PIXELS).clamp(0.0, 1.0)
     }
 }
 
@@ -91,7 +103,7 @@ pub fn hint(hover: &Hover, operator: &Operator, running: bool, (width, height): 
         top + ((spec.center.1 - spec.depth * 0.5) * IMAGE_SCALE + IMAGE_HEIGHT as f32 * 0.5) * scale,
     );
     let sustain = (!matches!(key, Key::Pattern(_) | Key::Main(_)))
-        .then_some("Click: stays down for one combination.\nHold ⇧ and click: stays down until you release ⇧.");
+        .then_some("Click: stays down for one combination.\nHold keyboard Shift and click: stays down until you release it.");
     Some(Hint { title, text, sustain, anchor })
 }
 
@@ -106,12 +118,12 @@ fn key_hint(key: Key, mode: Mode, running: bool) -> Option<(&'static str, &'stat
         }
         Key::InstrumentSelect => (
             "INSTRUMENT SELECT",
-            "Then click 1–16 to pick the instrument, or ENTER for total accent. With ⇧ held, click 13 and 14 for the open hi-hat, or both keys of a drum for flams.",
+            "Then click 1–16 to pick the instrument, or ENTER for total accent. With keyboard Shift held, click 13 and 14 for the open hi-hat, or both keys of a drum for flams.",
         ),
         Key::TempoStep => ("TEMPO", "In a track mode, then click ENTER to store the tempo in the track, or a TRACK key to recall it."),
         Key::Pattern(_) => (
             "PATTERN",
-            "Click to play. To edit steps, click SHIFT, then this key. Hold ⇧ and click two of the keys 1–16 to select all the patterns between them.",
+            "Click to play. To edit steps, click SHIFT, then this key. Hold keyboard Shift and click two of the keys 1–16 to select all the patterns between them.",
         ),
         Key::Main(_) if mode == Mode::PatternPlay => {
             ("PATTERN PLAY", "These keys pick the pattern to play. To edit its steps, click SHIFT, then the lit PATTERN key, with the machine running.")

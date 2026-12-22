@@ -16,17 +16,14 @@ use wgpu::{
 };
 
 use super::decal;
-use super::layout::{IMAGE_HEIGHT, IMAGE_WIDTH};
 use super::mesh::{self, Vertex};
-use super::{PixelOrder, ViewState};
+use super::{FRAME_HEIGHT, FRAME_WIDTH, PixelOrder, ViewState};
 
 /// gpui reads `RenderImage` pixels as BGRA.
 const INK_FORMAT: TextureFormat = TextureFormat::Rgba8UnormSrgb;
 const DEPTH_FORMAT: TextureFormat = TextureFormat::Depth32Float;
 const SHADOW_SIZE: u32 = 2048;
 const SAMPLE_COUNT: u32 = 4;
-const RENDER_WIDTH: u32 = IMAGE_WIDTH * 2;
-const RENDER_HEIGHT: u32 = IMAGE_HEIGHT * 2;
 
 const SHADER: &str = include_str!("shader.wgsl");
 
@@ -38,7 +35,6 @@ struct Globals {
     eye: [f32; 4],
     key_dir: [f32; 4],
     fill_dir: [f32; 4],
-    tuning: [f32; 4],
 }
 
 #[derive(Clone, Copy)]
@@ -111,7 +107,7 @@ fn orthographic(left: f32, right: f32, bottom: f32, top: f32, near: f32, far: f3
 }
 
 fn globals() -> Globals {
-    let aspect = RENDER_WIDTH as f32 / RENDER_HEIGHT as f32;
+    let aspect = FRAME_WIDTH as f32 / FRAME_HEIGHT as f32;
     // A 30° lens 1791 units above the panel shows 960 units of depth: one world unit is 0.9375
     // logical pixels, with just enough perspective to give height to the controls.
     let eye = [0.0, 480.0 / (15.0_f32.to_radians()).tan(), 0.001];
@@ -132,16 +128,15 @@ fn globals() -> Globals {
         eye: [eye[0], eye[1], eye[2], 1.0],
         key_dir: [key_dir[0], key_dir[1], key_dir[2], 0.0],
         fill_dir: [fill_dir[0], fill_dir[1], fill_dir[2], 0.0],
-        tuning: [1.0, 0.0016, 0.0, 0.0],
     }
 }
 
-fn texture(device: &Device, label: &str, width: u32, height: u32, format: TextureFormat, usage: TextureUsages) -> wgpu::Texture {
+fn texture(device: &Device, label: &str, width: u32, height: u32, format: TextureFormat, sample_count: u32, usage: TextureUsages) -> wgpu::Texture {
     device.create_texture(&TextureDescriptor {
         label: Some(label),
         size: Extent3d { width, height, depth_or_array_layers: 1 },
         mip_level_count: 1,
-        sample_count: 1,
+        sample_count,
         dimension: TextureDimension::D2,
         format,
         usage,
@@ -150,22 +145,17 @@ fn texture(device: &Device, label: &str, width: u32, height: u32, format: Textur
     })
 }
 
-fn multisampled_texture(device: &Device, label: &str, width: u32, height: u32, format: TextureFormat) -> wgpu::Texture {
-    device.create_texture(&TextureDescriptor {
-        label: Some(label),
-        size: Extent3d { width, height, depth_or_array_layers: 1 },
-        mip_level_count: 1,
-        sample_count: SAMPLE_COUNT,
-        dimension: TextureDimension::D2,
-        format,
-        usage: TextureUsages::RENDER_ATTACHMENT,
-        view_formats: &[],
-        texture_binding_view_dimension: None,
-    })
-}
-
 fn view(texture: &wgpu::Texture) -> TextureView {
     texture.create_view(&TextureViewDescriptor::default())
+}
+
+fn geometry_buffer(device: &Device, usage: BufferUsages, size: u64) -> wgpu::Buffer {
+    device.create_buffer(&BufferDescriptor {
+        label: Some("tr909-geometry"),
+        size,
+        usage: usage | BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    })
 }
 
 struct Targets {
@@ -178,15 +168,15 @@ struct Targets {
 
 impl Targets {
     fn new(device: &Device, format: TextureFormat) -> Self {
-        let msaa = multisampled_texture(device, "tr909-msaa", RENDER_WIDTH, RENDER_HEIGHT, format);
-        let depth = multisampled_texture(device, "tr909-depth", RENDER_WIDTH, RENDER_HEIGHT, DEPTH_FORMAT);
+        let msaa = texture(device, "tr909-msaa", FRAME_WIDTH, FRAME_HEIGHT, format, SAMPLE_COUNT, TextureUsages::RENDER_ATTACHMENT | TextureUsages::TRANSIENT_ATTACHMENT);
+        let depth = texture(device, "tr909-depth", FRAME_WIDTH, FRAME_HEIGHT, DEPTH_FORMAT, SAMPLE_COUNT, TextureUsages::RENDER_ATTACHMENT | TextureUsages::TRANSIENT_ATTACHMENT);
         let msaa_color = view(&msaa);
         let depth_view = depth.create_view(&TextureViewDescriptor::default());
-        let resolved_texture = texture(device, "tr909-resolved", RENDER_WIDTH, RENDER_HEIGHT, format, TextureUsages::RENDER_ATTACHMENT | TextureUsages::COPY_SRC);
+        let resolved_texture = texture(device, "tr909-resolved", FRAME_WIDTH, FRAME_HEIGHT, format, 1, TextureUsages::RENDER_ATTACHMENT | TextureUsages::COPY_SRC);
         let resolved = view(&resolved_texture);
         let readback = device.create_buffer(&BufferDescriptor {
             label: Some("tr909-readback"),
-            size: (RENDER_WIDTH * 4 * RENDER_HEIGHT) as u64,
+            size: (FRAME_WIDTH * 4 * FRAME_HEIGHT) as u64,
             usage: BufferUsages::COPY_DST | BufferUsages::MAP_READ,
             mapped_at_creation: false,
         });
@@ -211,10 +201,8 @@ pub struct Renderer {
     shadow_view: TextureView,
     targets: Targets,
     vertex_buffer: wgpu::Buffer,
-    vertex_capacity: u64,
     index_buffer: wgpu::Buffer,
-    index_capacity: u64,
-    panel_group: usize,
+    panel_group: Option<usize>,
     display_text: String,
 }
 
@@ -351,9 +339,9 @@ impl Renderer {
         let globals_buffer = device.create_buffer(&BufferDescriptor { label: Some("tr909-globals"), size: std::mem::size_of::<Globals>() as u64, usage: BufferUsages::UNIFORM | BufferUsages::COPY_DST, mapped_at_creation: false });
         queue.write_buffer(&globals_buffer, 0, bytemuck::bytes_of(&globals()));
 
-        let panel_texture = texture(&device, "tr909-panel-ink", decal::TEX_WIDTH, decal::TEX_HEIGHT, INK_FORMAT, TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST);
-        let display_texture = texture(&device, "tr909-display", decal::DISPLAY_WIDTH, decal::DISPLAY_HEIGHT, INK_FORMAT, TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST);
-        let shadow_texture = texture(&device, "tr909-shadow-map", SHADOW_SIZE, SHADOW_SIZE, DEPTH_FORMAT, TextureUsages::RENDER_ATTACHMENT | TextureUsages::TEXTURE_BINDING);
+        let panel_texture = texture(&device, "tr909-panel-ink", decal::TEX_WIDTH, decal::TEX_HEIGHT, INK_FORMAT, 1, TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST);
+        let display_texture = texture(&device, "tr909-display", decal::DISPLAY_WIDTH, decal::DISPLAY_HEIGHT, INK_FORMAT, 1, TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST);
+        let shadow_texture = texture(&device, "tr909-shadow-map", SHADOW_SIZE, SHADOW_SIZE, DEPTH_FORMAT, 1, TextureUsages::RENDER_ATTACHMENT | TextureUsages::TEXTURE_BINDING);
         let shadow_view = view(&shadow_texture);
 
         let linear_sampler = device.create_sampler(&SamplerDescriptor {
@@ -396,10 +384,8 @@ impl Renderer {
             entries: &[BindGroupEntry { binding: 0, resource: globals_buffer.as_entire_binding() }],
         });
 
-        let vertex_capacity = 4 * 1024 * 1024;
-        let index_capacity = 1 * 1024 * 1024;
-        let vertex_buffer = device.create_buffer(&BufferDescriptor { label: Some("tr909-vertices"), size: vertex_capacity, usage: BufferUsages::VERTEX | BufferUsages::COPY_DST, mapped_at_creation: false });
-        let index_buffer = device.create_buffer(&BufferDescriptor { label: Some("tr909-indices"), size: index_capacity, usage: BufferUsages::INDEX | BufferUsages::COPY_DST, mapped_at_creation: false });
+        let vertex_buffer = geometry_buffer(&device, BufferUsages::VERTEX, 4 * 1024 * 1024);
+        let index_buffer = geometry_buffer(&device, BufferUsages::INDEX, 1024 * 1024);
 
         let targets = Targets::new(&device, format);
         let mut renderer = Self {
@@ -415,18 +401,15 @@ impl Renderer {
             shadow_view,
             targets,
             vertex_buffer,
-            vertex_capacity,
             index_buffer,
-            index_capacity,
-            panel_group: usize::MAX,
+            panel_group: None,
             display_text: String::new(),
         };
-        renderer.upload_panel(0);
-        renderer.upload_display("");
+        renderer.upload_panel(None);
         renderer
     }
 
-    fn upload_panel(&mut self, group: usize) {
+    fn upload_panel(&mut self, group: Option<usize>) {
         let bytes = decal::panel_ink(group);
         self.queue.write_texture(
             TexelCopyTextureInfo { texture: &self.panel_texture, mip_level: 0, origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All },
@@ -459,13 +442,11 @@ impl Renderer {
         let mesh = mesh::build(state);
         let vertex_bytes: &[u8] = bytemuck::cast_slice(&mesh.vertices);
         let index_bytes: &[u8] = bytemuck::cast_slice(&mesh.indices);
-        if vertex_bytes.len() as u64 > self.vertex_capacity {
-            self.vertex_capacity = (vertex_bytes.len() as u64 * 3 / 2).next_power_of_two();
-            self.vertex_buffer = self.device.create_buffer(&BufferDescriptor { label: Some("tr909-vertices"), size: self.vertex_capacity, usage: BufferUsages::VERTEX | BufferUsages::COPY_DST, mapped_at_creation: false });
+        if vertex_bytes.len() as u64 > self.vertex_buffer.size() {
+            self.vertex_buffer = geometry_buffer(&self.device, BufferUsages::VERTEX, vertex_bytes.len() as u64);
         }
-        if index_bytes.len() as u64 > self.index_capacity {
-            self.index_capacity = (index_bytes.len() as u64 * 3 / 2).next_power_of_two();
-            self.index_buffer = self.device.create_buffer(&BufferDescriptor { label: Some("tr909-indices"), size: self.index_capacity, usage: BufferUsages::INDEX | BufferUsages::COPY_DST, mapped_at_creation: false });
+        if index_bytes.len() as u64 > self.index_buffer.size() {
+            self.index_buffer = geometry_buffer(&self.device, BufferUsages::INDEX, index_bytes.len() as u64);
         }
         self.queue.write_buffer(&self.vertex_buffer, 0, vertex_bytes);
         self.queue.write_buffer(&self.index_buffer, 0, index_bytes);
@@ -502,11 +483,11 @@ impl Renderer {
                     view: &self.targets.msaa_color,
                     depth_slice: None,
                     resolve_target: Some(&self.targets.resolved),
-                    ops: Operations { load: LoadOp::Clear(Color { r: 0.0, g: 0.0, b: 0.0, a: 1.0 }), store: StoreOp::Store },
+                    ops: Operations { load: LoadOp::Clear(Color { r: 0.0, g: 0.0, b: 0.0, a: 1.0 }), store: StoreOp::Discard },
                 })],
                 depth_stencil_attachment: Some(RenderPassDepthStencilAttachment {
                     view: &self.targets.depth,
-                    depth_ops: Some(Operations { load: LoadOp::Clear(1.0), store: StoreOp::Store }),
+                    depth_ops: Some(Operations { load: LoadOp::Clear(1.0), store: StoreOp::Discard }),
                     stencil_ops: None,
                 }),
                 timestamp_writes: None,
@@ -524,11 +505,11 @@ impl Renderer {
             }
         }
 
-        let bytes_per_row = RENDER_WIDTH * 4;
+        let bytes_per_row = FRAME_WIDTH * 4;
         encoder.copy_texture_to_buffer(
             TexelCopyTextureInfo { texture: &self.targets.resolved_texture, mip_level: 0, origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All },
-            TexelCopyBufferInfo { buffer: &self.targets.readback, layout: TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(bytes_per_row), rows_per_image: Some(RENDER_HEIGHT) } },
-            Extent3d { width: RENDER_WIDTH, height: RENDER_HEIGHT, depth_or_array_layers: 1 },
+            TexelCopyBufferInfo { buffer: &self.targets.readback, layout: TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(bytes_per_row), rows_per_image: Some(FRAME_HEIGHT) } },
+            Extent3d { width: FRAME_WIDTH, height: FRAME_HEIGHT, depth_or_array_layers: 1 },
         );
         self.queue.submit(Some(encoder.finish()));
 

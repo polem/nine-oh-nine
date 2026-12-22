@@ -8,7 +8,7 @@ use nih_plug_egui::egui::{
 };
 use nih_plug_egui::{EguiState, create_egui_editor};
 use tr909_panel::operation::Operator;
-use tr909_panel::pointer::{self, DRAG_PIXELS, Hover, knob_position, placement, set_knob};
+use tr909_panel::pointer::{self, Drag, Hover, knob_position, placement, set_knob};
 use tr909_panel::view3d::layout::{Hit, IMAGE_HEIGHT, IMAGE_WIDTH, KEYS, KNOBS, KnobTarget};
 use tr909_panel::view3d::{FRAME_HEIGHT, FRAME_WIDTH, PixelOrder, View3d, ViewState};
 
@@ -19,12 +19,6 @@ const HINT_WIDTH: f32 = 300.0;
 const HINT_MARGIN: f32 = 8.0;
 /// The frame is drawn below its rendered size.
 const DOWNSCALED: TextureOptions = TextureOptions { mipmap_mode: Some(TextureFilter::Linear), ..TextureOptions::LINEAR };
-
-struct Drag {
-    target: KnobTarget,
-    start_y: f32,
-    start_position: f32,
-}
 
 struct Front {
     params: Arc<Tr909Params>,
@@ -54,7 +48,7 @@ pub fn create(params: Arc<Tr909Params>) -> Option<Box<dyn Editor>> {
 impl Front {
     fn position(&self, target: KnobTarget) -> f32 {
         match self.params.knob(target) {
-            Some(param) => param.value(),
+            Some(param) => param.unmodulated_plain_value(),
             None => knob_position(&self.params.shared, target),
         }
     }
@@ -98,9 +92,9 @@ impl Front {
             return;
         };
         if let Some(drag) = &self.drag {
-            let turned = (drag.start_position + (drag.start_y - position.y) / DRAG_PIXELS).clamp(0.0, 1.0);
+            let turned = drag.position(position.y);
             match self.params.knob(drag.target) {
-                Some(param) if param.value() != turned => setter.set_parameter(param, turned),
+                Some(param) if param.unmodulated_plain_value() != turned => setter.set_parameter(param, turned),
                 Some(_) => {}
                 None => set_knob(&self.params.shared, drag.target, turned),
             }
@@ -126,8 +120,6 @@ impl Front {
 
     fn popover(&self, ctx: &egui::Context, viewport: (f32, f32)) {
         let Some(hint) = pointer::hint(&self.hover, &self.operator, self.params.shared.running(), viewport) else { return };
-        // egui's fonts have no ⇧.
-        let spelled = |text: &str| text.replace('⇧', "keyboard Shift");
         let half = HINT_WIDTH * 0.5 + HINT_MARGIN;
         let x = hint.anchor.0.clamp(half, viewport.0 - half);
         egui::Area::new(Id::new("hint"))
@@ -138,9 +130,9 @@ impl Front {
                 egui::Frame::new().fill(Color32::from_rgb(0x1e, 0x1f, 0x22)).corner_radius(6.0).inner_margin(12.0).show(ui, |ui| {
                     ui.set_width(HINT_WIDTH - 24.0);
                     ui.label(RichText::new(hint.title).color(Color32::from_rgb(0xf2, 0x71, 0x1c)));
-                    ui.label(RichText::new(spelled(hint.text)).color(Color32::from_rgb(0xf2, 0xf0, 0xea)));
+                    ui.label(RichText::new(hint.text).color(Color32::from_rgb(0xf2, 0xf0, 0xea)));
                     if let Some(sustain) = hint.sustain {
-                        ui.label(RichText::new(spelled(sustain)).color(Color32::from_rgb(0xa9, 0xa5, 0x9b)));
+                        ui.label(RichText::new(sustain).color(Color32::from_rgb(0xa9, 0xa5, 0x9b)));
                     }
                 });
             });

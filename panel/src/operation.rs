@@ -39,7 +39,8 @@ pub enum Led {
 }
 
 /// Instrument lane written by each main key (p.7): 13 and 14 are both the closed hi-hat.
-pub const KEY_INSTRUMENT: [usize; 16] = [0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 6, 7, 7, 9, 10];
+const KEY_INSTRUMENT: [usize; 16] = [0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 6, 7, 7, 9, 10];
+const CLOSED_HI_HAT: usize = 7;
 const OPEN_HI_HAT: usize = 8;
 const COPY: usize = 10;
 const INS: usize = 11;
@@ -513,8 +514,10 @@ impl Operator {
         })
     }
 
-    pub fn instrument(&self) -> usize {
-        self.instrument
+    /// The pair of main keys printed with the selected instrument; none for total accent.
+    pub fn instrument_group(&self) -> Option<usize> {
+        let printed = if self.instrument == OPEN_HI_HAT { CLOSED_HI_HAT } else { self.instrument };
+        KEY_INSTRUMENT.iter().position(|&lane| lane == printed).map(|key| key / 2)
     }
 
     pub fn scale(&self) -> Scale {
@@ -674,7 +677,17 @@ mod tests {
         let while_held = op.led(Key::InstrumentSelect);
         op.release();
 
-        assert_eq!((op.instrument(), while_held, op.led(Key::InstrumentSelect)), (OPEN_HI_HAT, Led::On, Led::Off));
+        assert_eq!((op.instrument, while_held, op.led(Key::InstrumentSelect)), (OPEN_HI_HAT, Led::On, Led::Off));
+    }
+
+    #[test]
+    fn the_panel_marks_the_hi_hat_for_the_open_hi_hat_and_nothing_for_total_accent() {
+        let mut op = operator();
+        op.instrument = OPEN_HI_HAT;
+        assert_eq!(op.instrument_group(), Some(6));
+
+        op.instrument = TOTAL_ACCENT;
+        assert_eq!(op.instrument_group(), None);
     }
 
     #[test]

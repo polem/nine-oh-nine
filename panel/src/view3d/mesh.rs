@@ -102,12 +102,12 @@ impl Builder {
     }
 
     /// Flat quad facing up, used for the stage and thin printed details.
-    fn top_quad(&mut self, x0: f32, x1: f32, z0: f32, z1: f32, y: f32, color: [f32; 3], params: [f32; 4], uv: [f32; 2]) {
-        let (u0, v0, u1, v1) = (uv[0], uv[1], uv[0] + (x1 - x0) / (2.0 * PANEL_HALF_W), uv[1] + (z1 - z0) / (2.0 * PANEL_HALF_D));
-        let a = self.vertex([x0, y, z0], [0.0, 1.0, 0.0], color, [u0, v0], params);
-        let b = self.vertex([x1, y, z0], [0.0, 1.0, 0.0], color, [u1, v0], params);
+    fn top_quad(&mut self, x0: f32, x1: f32, z0: f32, z1: f32, y: f32, color: [f32; 3], params: [f32; 4]) {
+        let (u1, v1) = ((x1 - x0) / (2.0 * PANEL_HALF_W), (z1 - z0) / (2.0 * PANEL_HALF_D));
+        let a = self.vertex([x0, y, z0], [0.0, 1.0, 0.0], color, [0.0, 0.0], params);
+        let b = self.vertex([x1, y, z0], [0.0, 1.0, 0.0], color, [u1, 0.0], params);
         let c = self.vertex([x1, y, z1], [0.0, 1.0, 0.0], color, [u1, v1], params);
-        let d = self.vertex([x0, y, z1], [0.0, 1.0, 0.0], color, [u0, v1], params);
+        let d = self.vertex([x0, y, z1], [0.0, 1.0, 0.0], color, [0.0, v1], params);
         self.quad(a, d, c, b);
     }
 
@@ -368,7 +368,7 @@ impl Builder {
         }
     }
 
-    fn key(&mut self, spec: &KeySpec, led: Option<Led>) {
+    fn key(&mut self, spec: &KeySpec, led: Led) {
         let (base_color, side_color, radius, bevel, dome, gloss) = match spec.kind {
             KeyKind::Step => (srgb(0xebe4d2), srgb(0xb8b09b), 5.0, 1.7, 0.75, 0.3),
             KeyKind::Big => (srgb(0xf1ead2), srgb(0xc1b9a2), 6.0, 1.8, 0.8, 0.32),
@@ -393,9 +393,8 @@ impl Builder {
         );
 
         let Some(led_spec) = spec.led else { return };
-        let state = led.unwrap_or(Led::Off);
         let is_orange = spec.kind == KeyKind::Small;
-        let (color, emissive, glow) = match (state, is_orange) {
+        let (color, emissive, glow) = match (led, is_orange) {
             (Led::On, true) => (srgb(0xff5a2a), 2.4, Some((srgb(0xff5a2a), 0.62))),
             (Led::On, false) => (srgb(0xff2a14), 2.7, Some((srgb(0xff2a14), 0.68))),
             (Led::Dim, true) => (srgb(0xb96a58), 0.5, Some((srgb(0xff5a2a), 0.16))),
@@ -435,7 +434,7 @@ pub fn build(state: &ViewState) -> Mesh {
     let mut b = Builder::new();
 
     // Studio table. The shader paints the backdrop and its contact shadow.
-    b.top_quad(-1800.0, 1800.0, -1400.0, 1400.0, BODY_BOTTOM, [1.0, 1.0, 1.0], [KIND_STAGE, 0.0, 0.0, 1.0], [0.0, 0.0]);
+    b.top_quad(-1800.0, 1800.0, -1400.0, 1400.0, BODY_BOTTOM, [1.0, 1.0, 1.0], [KIND_STAGE, 0.0, 0.0, 1.0]);
 
     // Cream metal chassis with the printed top panel.
     b.rounded_box(
@@ -465,7 +464,7 @@ pub fn build(state: &ViewState) -> Mesh {
         // Routed seam where the wood meets the metal.
         let seam = srgb(0x2e1c12);
         let sx = sign * (PANEL_HALF_W + 0.5);
-        b.top_quad(sx - 1.1, sx + 1.1, -PANEL_HALF_D + 4.0, PANEL_HALF_D - 4.0, WOOD_TOP - 0.25, seam, [KIND_PLAIN, 0.25, 0.0, 0.85], [0.0, 0.0]);
+        b.top_quad(sx - 1.1, sx + 1.1, -PANEL_HALF_D + 4.0, PANEL_HALF_D - 4.0, WOOD_TOP - 0.25, seam, [KIND_PLAIN, 0.25, 0.0, 0.85]);
     }
 
     // Display bezel and glass.
@@ -495,8 +494,7 @@ pub fn build(state: &ViewState) -> Mesh {
     }
 
     // Keys and their LEDs.
-    for (index, spec) in KEYS.iter().enumerate() {
-        let led = state.leds.get(index).copied();
+    for (spec, &led) in KEYS.iter().zip(&state.leds) {
         b.key(spec, led);
     }
 

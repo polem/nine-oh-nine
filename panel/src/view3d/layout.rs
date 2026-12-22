@@ -221,7 +221,6 @@ pub const INSTRUMENT_LABELS: [&[&str]; 8] = [
     &["CLOSED", "OPEN", "CLOSED"],
     &["CRASH", "RIDE"],
 ];
-pub const INSTRUMENT_GROUPS: [[usize; 2]; 8] = [[0, 0], [1, 1], [2, 2], [3, 3], [4, 4], [5, 6], [7, 7], [9, 10]];
 
 pub fn scale_led_center(row: usize) -> (f32, f32) {
     at(104.5, SCALE_BANDS_TOP + 8.0 + SCALE_BAND_HEIGHT * row as f32)

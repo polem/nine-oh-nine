@@ -81,15 +81,10 @@ macro_rules! add_simple_keyboard_class_method {
             let state = unsafe { WindowState::from_view(this) };
 
             if let Some(key_event) = state.process_native_key_event(event){
-                let status = state.trigger_event(Event::Keyboard(key_event));
-
-                if let EventStatus::Ignored = status {
-                    unsafe {
-                        let superclass = msg_send![this, superclass];
-
-                        let () = msg_send![super(this, superclass), $sel:event];
-                    }
-                }
+                state.trigger_event(Event::Keyboard(key_event));
+            }
+            unsafe {
+                let () = msg_send![super(this, class!(NSView)), $sel:event];
             }
         }
 

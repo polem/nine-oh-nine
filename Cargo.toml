@@ -11,7 +11,8 @@ debug = false
 [workspace]
 members = ["plugin", "xtask", "app", "panel"]
 
-# baseview 9a0b42c without the extra `retain` in src/gl/macos.rs that leaks the OpenGL view, about 140 MB, each
-# time the editor closes.
+# baseview 9a0b42c with two macOS changes: src/gl/macos.rs drops an extra `retain` that leaked the OpenGL view,
+# about 140 MB, each time the editor closed; src/macos/view.rs also passes keys on to the host, whose shortcuts
+# egui-baseview would otherwise swallow.
 [patch."https://github.com/RustAudio/baseview.git"]
 baseview = { path = "vendor/baseview" }

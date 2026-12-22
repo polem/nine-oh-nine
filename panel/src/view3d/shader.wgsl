@@ -4,7 +4,6 @@ struct Globals {
     eye: vec4<f32>,
     key_dir: vec4<f32>,
     fill_dir: vec4<f32>,
-    tuning: vec4<f32>,
 };
 
 @group(0) @binding(0) var<uniform> g: Globals;
@@ -29,7 +28,6 @@ struct VOut {
     @location(2) color: vec3<f32>,
     @location(3) uv: vec2<f32>,
     @location(4) params: vec4<f32>,
-    @location(5) shadow: vec4<f32>,
 };
 
 @vertex
@@ -46,7 +44,6 @@ fn vs_main(v: VIn) -> VOut {
     out.color = v.color;
     out.uv = v.uv;
     out.params = v.params;
-    out.shadow = g.light_vp * vec4<f32>(v.pos, 1.0);
     return out;
 }
 
@@ -78,7 +75,7 @@ fn shadow_factor(world: vec3<f32>, normal: vec3<f32>) -> f32 {
         return 1.0;
     }
     let texel = 1.0 / 2048.0;
-    let bias = g.tuning.y;
+    let bias = 0.0016;
     var lit = 0.0;
     for (var dy = -2; dy <= 2; dy = dy + 1) {
         for (var dx = -2; dx <= 2; dx = dx + 1) {

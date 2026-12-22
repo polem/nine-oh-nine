@@ -70,7 +70,8 @@ pub const OUTPUTS: [&str; 10] = ["BD", "SD", "LT", "MT", "HT", "RS", "CP", "HH",
 /// First of each voice's [`OUTPUTS`].
 const FIRST_OUTPUT: [usize; VOICE_COUNT] = [0, 1, 2, 5, 6, 7, 8, 9];
 
-fn knob_offset(section: usize) -> usize {
+/// Index of `section`'s first knob among all the panel's.
+pub fn knob_offset(section: usize) -> usize {
     SECTIONS[..section].iter().map(|s| s.knobs.len()).sum()
 }
 
@@ -79,6 +80,8 @@ fn knob_count() -> usize {
 }
 
 pub const TICKS_PER_QUARTER: u32 = 48;
+/// Displayed tempo at either end of the TEMPO knob.
+pub const TEMPO_RANGE: (f32, f32) = (37.0, 290.0);
 /// Scan interrupt period P: triggers go out on it, BD..MT and HT..RD on alternate interrupts.
 const SCAN_MICROS: f64 = 1920.0;
 /// First track of the HT..RD scan group.
@@ -328,7 +331,7 @@ impl Shared {
     }
     /// The displayed tempo; the machine plays [`tick_micros`] of it, up to 0.84 BPM off.
     pub fn set_tempo(&self, bpm: f32) {
-        store(&self.tempo, bpm.round().clamp(37.0, 290.0));
+        store(&self.tempo, bpm.round().clamp(TEMPO_RANGE.0, TEMPO_RANGE.1));
     }
     pub fn total_accent(&self) -> f32 {
         load(&self.total_accent)

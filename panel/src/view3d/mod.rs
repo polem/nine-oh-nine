@@ -8,7 +8,7 @@ mod mesh;
 
 use crate::operation::{Led, Operator};
 use gpu::Renderer;
-use layout::{IMAGE_HEIGHT, IMAGE_WIDTH, INSTRUMENT_GROUPS, KEYS, KNOBS, KnobTarget, SCALES};
+use layout::{IMAGE_HEIGHT, IMAGE_WIDTH, KEYS, KNOBS, KnobTarget, SCALES};
 
 pub const FRAME_WIDTH: u32 = IMAGE_WIDTH * 2;
 pub const FRAME_HEIGHT: u32 = IMAGE_HEIGHT * 2;
@@ -26,19 +26,18 @@ pub struct ViewState {
     pub knobs: Vec<f32>,
     pub leds: Vec<Led>,
     pub scale_row: usize,
-    pub instrument_group: usize,
+    pub instrument_group: Option<usize>,
     pub display: String,
 }
 
 impl ViewState {
     pub fn new(operator: &Operator, knob_position: impl Fn(KnobTarget) -> f32) -> Self {
         let scale = operator.scale();
-        let instrument = operator.instrument();
         Self {
             knobs: KNOBS.iter().map(|spec| knob_position(spec.target)).collect(),
             leds: KEYS.iter().map(|spec| operator.led(spec.key)).collect(),
             scale_row: SCALES.iter().position(|(candidate, _, _)| *candidate == scale).unwrap_or(3),
-            instrument_group: INSTRUMENT_GROUPS.iter().position(|pair| pair.contains(&instrument)).unwrap_or(0),
+            instrument_group: operator.instrument_group(),
             display: operator.display(),
         }
     }

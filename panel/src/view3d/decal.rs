@@ -36,7 +36,6 @@ fn rgba(hex: u32) -> Rgba {
 }
 
 struct Fonts {
-    regular: FontVec,
     bold: FontVec,
     logo: FontVec,
     segment: FontVec,
@@ -46,28 +45,19 @@ static FONTS: LazyLock<Fonts> = LazyLock::new(Fonts::load);
 
 impl Fonts {
     fn load() -> Self {
-        let fallback = system_font("Arial", 400).or_else(|| system_font("Helvetica", 400));
-        let fallback_bold = system_font("Arial", 700).or_else(|| system_font("Helvetica", 700));
-        let regular = system_font("Helvetica Neue", 400).or(fallback).expect("a system sans-serif font");
-        let bold = system_font("Helvetica Neue", 700).or(fallback_bold).expect("a bold system sans-serif font");
+        let mut database = fontdb::Database::new();
+        database.load_system_fonts();
+        let families = ["Helvetica Neue", "Arial", "Helvetica"].map(fontdb::Family::Name);
+        let query = fontdb::Query { families: &families, weight: fontdb::Weight::BOLD, ..Default::default() };
+        let face = database.query(&query).expect("a system sans-serif font");
+        let (data, index) = database.with_face_data(face, |data, index| (data.to_vec(), index)).expect("a readable font");
+        let bold = FontVec::try_from_vec_and_index(data, index).expect("a valid font");
         let logo = FontVec::try_from_vec_and_index(include_bytes!("../../assets/fonts/PanelDisplay-Bold.ttf").to_vec(), 0)
             .expect("embedded logo font");
         let segment = FontVec::try_from_vec_and_index(include_bytes!("../../assets/fonts/DSEG7Classic-Bold.ttf").to_vec(), 0)
             .expect("embedded segment font");
-        Self { regular, bold, logo, segment }
+        Self { bold, logo, segment }
     }
-}
-
-fn system_font(family: &str, weight: u16) -> Option<FontVec> {
-    let mut database = fontdb::Database::new();
-    database.load_system_fonts();
-    let face = database.faces().find(|face| {
-        face.weight == fontdb::Weight(weight)
-            && face.style == fontdb::Style::Normal
-            && face.families.iter().any(|(name, _)| name.eq_ignore_ascii_case(family))
-    })?;
-    let (data, index) = database.with_face_data(face.id, |data, index| (data.to_vec(), index))?;
-    FontVec::try_from_vec_and_index(data, index).ok()
 }
 
 fn blend_pixel(pixmap: &mut Pixmap, px: i32, py: i32, color: Rgba, coverage: f32) {
@@ -88,21 +78,6 @@ fn blend_pixel(pixmap: &mut Pixmap, px: i32, py: i32, color: Rgba, coverage: f32
     data[i + 3] = (color.3 as f32 * a + data[i + 3] as f32 * inv).round().clamp(0.0, 255.0) as u8;
 }
 
-fn text_width(font: &FontVec, size: f32, text: &str) -> f32 {
-    let scaled = font.as_scaled(PxScale::from(size * S));
-    let mut width = 0.0;
-    let mut previous = None;
-    for ch in text.chars() {
-        let id = font.glyph_id(ch);
-        if let Some(last) = previous {
-            width += scaled.kern(last, id);
-        }
-        width += scaled.h_advance(id);
-        previous = Some(id);
-    }
-    width / S
-}
-
 /// `x` and `baseline` are in content coordinates, `align` is 0 (left), 0.5 (centre) or 1 (right).
 fn draw_text(pixmap: &mut Pixmap, font: &FontVec, size: f32, color: Rgba, text: &str, x: f32, baseline: f32, align: f32) {
     if text.is_empty() {
@@ -110,7 +85,7 @@ fn draw_text(pixmap: &mut Pixmap, font: &FontVec, size: f32, color: Rgba, text: 
     }
     let scale = PxScale::from(size * S);
     let scaled = font.as_scaled(scale);
-    let width = text_width(font, size, text) * S;
+    let width = width_run(font, size * S, text);
     let mut cursor = (OX + x) * S - width * align;
     let y_px = (OY + baseline) * S;
     let mut previous = None;
@@ -134,9 +109,8 @@ fn draw_text(pixmap: &mut Pixmap, font: &FontVec, size: f32, color: Rgba, text: 
 }
 
 #[allow(clippy::too_many_arguments)]
-fn label(pixmap: &mut Pixmap, fonts: &Fonts, size: f32, is_bold: bool, hex: u32, text: &str, x: f32, y: f32, align: f32) {
-    let font = if is_bold { &fonts.bold } else { &fonts.regular };
-    draw_text(pixmap, font, size, rgba(hex), text, x, y, align);
+fn label(pixmap: &mut Pixmap, fonts: &Fonts, size: f32, hex: u32, text: &str, x: f32, y: f32, align: f32) {
+    draw_text(pixmap, &fonts.bold, size, rgba(hex), text, x, y, align);
 }
 
 struct Canvas {
@@ -164,18 +138,13 @@ impl Canvas {
         self.pixmap.fill_rect(rect, &Self::paint(hex), self.transform(), None);
     }
 
-    fn rounded_rect(&mut self, x: f32, y: f32, w: f32, h: f32, radius: f32, hex: u32, stroke: Option<f32>) {
+    fn rounded_rect(&mut self, x: f32, y: f32, w: f32, h: f32, radius: f32, hex: u32) {
         let Some(rect) = Rect::from_xywh(OX + x, OY + y, w, h) else { return };
         let mut builder = PathBuilder::new();
         push_round_rect(&mut builder, rect, radius);
         let Some(path) = builder.finish() else { return };
-        let paint = Self::paint(hex);
-        if let Some(width) = stroke {
-            let stroke = Stroke { width, line_join: LineJoin::Round, ..Default::default() };
-            self.pixmap.stroke_path(&path, &paint, &stroke, self.transform(), None);
-        } else {
-            self.pixmap.fill_path(&path, &paint, FillRule::Winding, self.transform(), None);
-        }
+        let stroke = Stroke { width: 1.0, line_join: LineJoin::Round, ..Default::default() };
+        self.pixmap.stroke_path(&path, &Self::paint(hex), &stroke, self.transform(), None);
     }
 
     fn circle(&mut self, cx: f32, cy: f32, rx: f32, ry: f32, hex: u32) {
@@ -213,7 +182,7 @@ fn push_round_rect(builder: &mut PathBuilder, rect: Rect, radius: f32) {
 }
 
 /// Builds the transparent ink layer printed on the cream top panel. Colours are premultiplied.
-pub fn panel_ink(active_group: usize) -> Vec<u8> {
+pub fn panel_ink(active_group: Option<usize>) -> Vec<u8> {
     let fonts = &*FONTS;
     let mut canvas = Canvas::new(TEX_WIDTH, TEX_HEIGHT);
     // Logotype across the back of the machine.
@@ -228,7 +197,7 @@ pub fn panel_ink(active_group: usize) -> Vec<u8> {
             canvas.line(x0 + SECTION_WIDTH, 260.0, x0 + SECTION_WIDTH, 423.0, 1.0, SLATE);
         }
         canvas.rect(x0 + 4.0, 260.0, SECTION_WIDTH - 8.0, 17.0, SLATE);
-        label(&mut canvas.pixmap, fonts, 10.0, true, ORANGE, name, x0 + SECTION_WIDTH * 0.5, 272.3, 0.5);
+        label(&mut canvas.pixmap, fonts, 10.0, ORANGE, name, x0 + SECTION_WIDTH * 0.5, 272.3, 0.5);
 
         for (cell, entry) in cells.iter().enumerate() {
             let column = cell % 2;
@@ -237,7 +206,7 @@ pub fn panel_ink(active_group: usize) -> Vec<u8> {
             let cell_top = 283.0 + 68.0 * row as f32;
             if let Some((caption, _)) = entry {
                 if !caption.is_empty() {
-                    label(&mut canvas.pixmap, fonts, 8.0, true, INK, caption, cx, cell_top + 7.6, 0.5);
+                    label(&mut canvas.pixmap, fonts, 8.0, INK, caption, cx, cell_top + 7.6, 0.5);
                 }
             }
         }
@@ -264,34 +233,37 @@ pub fn panel_ink(active_group: usize) -> Vec<u8> {
             );
         }
     }
-    label(&mut canvas.pixmap, fonts, 9.0, true, INK, "TEMPO", 352.0, 451.0, 0.5);
-    label(&mut canvas.pixmap, fonts, 7.5, true, INK, "SLOW", 308.0, 536.5, 0.0);
-    label(&mut canvas.pixmap, fonts, 7.5, true, INK, "FAST", 396.0, 536.5, 1.0);
-    label(&mut canvas.pixmap, fonts, 9.0, true, INK, "VOLUME", 1168.0, 451.0, 0.5);
-    label(&mut canvas.pixmap, fonts, 7.5, true, INK, "MIN", 1122.0, 541.5, 0.0);
-    label(&mut canvas.pixmap, fonts, 7.5, true, INK, "MAX", 1214.0, 541.5, 1.0);
+    label(&mut canvas.pixmap, fonts, 9.0, INK, "TEMPO", 352.0, 451.0, 0.5);
+    label(&mut canvas.pixmap, fonts, 7.5, INK, "SLOW", 308.0, 536.5, 0.0);
+    label(&mut canvas.pixmap, fonts, 7.5, INK, "FAST", 396.0, 536.5, 1.0);
+    label(&mut canvas.pixmap, fonts, 9.0, INK, "VOLUME", 1168.0, 451.0, 0.5);
+    label(&mut canvas.pixmap, fonts, 7.5, INK, "MIN", 1122.0, 541.5, 0.0);
+    label(&mut canvas.pixmap, fonts, 7.5, INK, "MAX", 1214.0, 541.5, 1.0);
 
     // Transport captions and level display caption.
-    label(&mut canvas.pixmap, fonts, 9.0, true, INK, "START", 36.0, 457.3, 0.5);
-    label(&mut canvas.pixmap, fonts, 9.0, true, INK, "STOP/CONT", 108.0, 457.3, 0.5);
-    label(&mut canvas.pixmap, fonts, 9.0, true, INK, "MEAS/TEMPO", 223.0, 457.3, 0.5);
+    label(&mut canvas.pixmap, fonts, 9.0, INK, "START", 36.0, 457.3, 0.5);
+    label(&mut canvas.pixmap, fonts, 9.0, INK, "STOP/CONT", 108.0, 457.3, 0.5);
+    label(&mut canvas.pixmap, fonts, 9.0, INK, "MEAS/TEMPO", 223.0, 457.3, 0.5);
+    label(&mut canvas.pixmap, fonts, 9.0, INK, "CARTRIDGE", 1058.0, 457.3, 0.5);
+    label(&mut canvas.pixmap, fonts, 9.0, INK, "/ENTER", 1058.0, 467.7, 0.5);
+    label(&mut canvas.pixmap, fonts, 8.0, INK, "TOTAL ACCENT", 1058.0, 538.7, 0.5);
 
     // Key groups above the transport keys.
     for (group_index, group) in KEY_GROUPS.iter().enumerate() {
         let gx = KEY_GROUP_X[group_index];
         let width = group.keys.len() as f32 * SMALL_PITCH;
         if !group.title.is_empty() {
-            label(&mut canvas.pixmap, fonts, 8.0, true, INK, group.title, gx + width * 0.5, 456.7, 0.5);
+            label(&mut canvas.pixmap, fonts, 8.0, INK, group.title, gx + width * 0.5, 456.7, 0.5);
         }
         for (column, key) in group.keys.iter().enumerate() {
             let cx = gx + 17.5 + SMALL_PITCH * column as f32;
             let lines = key.top.len();
             for (line, text) in key.top.iter().enumerate() {
                 let baseline = 477.6 - (lines - 1 - line) as f32 * 8.6;
-                label(&mut canvas.pixmap, fonts, 7.5, true, INK, text, cx, baseline, 0.5);
+                label(&mut canvas.pixmap, fonts, 7.5, INK, text, cx, baseline, 0.5);
             }
             if !key.bottom.is_empty() {
-                label(&mut canvas.pixmap, fonts, 8.0, true, INK, key.bottom, cx, 511.0, 0.5);
+                label(&mut canvas.pixmap, fonts, 8.0, INK, key.bottom, cx, 511.0, 0.5);
             }
         }
         let mut band_x = gx;
@@ -301,7 +273,7 @@ pub fn panel_ink(active_group: usize) -> Vec<u8> {
             let total = lines.len() as f32 * 8.625;
             let top = 516.5 + (15.0 - total) * 0.5;
             for (line, text) in lines.iter().enumerate() {
-                label(&mut canvas.pixmap, fonts, 7.5, true, BAND_INK, text, band_x + band_width * 0.5, top + 6.9 + line as f32 * 8.625, 0.5);
+                label(&mut canvas.pixmap, fonts, 7.5, BAND_INK, text, band_x + band_width * 0.5, top + 6.9 + line as f32 * 8.625, 0.5);
             }
             band_x += bar_width(*count);
         }
@@ -309,19 +281,19 @@ pub fn panel_ink(active_group: usize) -> Vec<u8> {
 
     // Function box and its captions.
     let (fx, fy, fw, fh) = FUNCTION_BOX;
-    canvas.rounded_rect(fx, fy, fw, fh, 0.5, SLATE, Some(1.0));
+    canvas.rounded_rect(fx, fy, fw, fh, 0.5, SLATE);
     for (index, &center) in FUNCTION_KEY_CENTERS.iter().enumerate() {
         let (_, lines) = FUNCTION_LABELS[index];
         let cx = center.0;
         let key_bottom = center.1 + 11.5;
         if index == 5 {
             canvas.rect(cx - 15.0, key_bottom + 4.0, 30.0, 10.5, BAND);
-            label(&mut canvas.pixmap, fonts, 7.5, true, BAND_INK, "SHIFT", cx, key_bottom + 11.8, 0.5);
+            label(&mut canvas.pixmap, fonts, 7.5, BAND_INK, "SHIFT", cx, key_bottom + 11.8, 0.5);
             continue;
         }
         let active: Vec<&str> = lines.iter().copied().filter(|line| !line.is_empty()).collect();
         for (line, text) in active.iter().enumerate() {
-            label(&mut canvas.pixmap, fonts, 7.5, true, INK, text, cx, key_bottom + 10.8 + line as f32 * 8.625, 0.5);
+            label(&mut canvas.pixmap, fonts, 7.5, INK, text, cx, key_bottom + 10.8 + line as f32 * 8.625, 0.5);
         }
     }
 
@@ -350,21 +322,21 @@ pub fn panel_ink(active_group: usize) -> Vec<u8> {
     // Step numbers, function names and instrument boxes.
     for step in 0..16 {
         let cx = 112.0 + 34.0 + STEP_PITCH * step as f32;
-        label(&mut canvas.pixmap, fonts, 11.0, true, INK, &(step + 1).to_string(), cx, 660.8, 0.5);
+        label(&mut canvas.pixmap, fonts, 11.0, INK, &(step + 1).to_string(), cx, 660.8, 0.5);
     }
     canvas.rect(112.0, 724.5, STEP_PITCH * 16.0, 16.0, SLATE);
     for (step, name) in KEY_FUNCTIONS.iter().enumerate() {
-        label(&mut canvas.pixmap, fonts, 11.0, true, CREAM, name, 112.0 + 34.0 + STEP_PITCH * step as f32, 736.6, 0.5);
+        label(&mut canvas.pixmap, fonts, 11.0, CREAM, name, 112.0 + 34.0 + STEP_PITCH * step as f32, 736.6, 0.5);
     }
     for (group, names) in INSTRUMENT_LABELS.iter().enumerate() {
         let x = 112.0 + 136.0 * group as f32 + 5.0;
-        let active = group == active_group;
+        let active = Some(group) == active_group;
         let color = if active { SELECTED } else { IDLE_GROUP };
-        canvas.rounded_rect(x, 745.5, 126.0, 17.0, 3.0, color, Some(1.0));
+        canvas.rounded_rect(x, 745.5, 126.0, 17.0, 3.0, color);
         let cx = x + 63.0;
         for (slot, name) in names.iter().enumerate() {
             let fx = cx + ((slot as f32 + 0.5) / names.len() as f32 - 0.5) * 112.0;
-            label(&mut canvas.pixmap, fonts, 9.5, true, if active { SELECTED } else { INK }, name, fx, 757.0, 0.5);
+            label(&mut canvas.pixmap, fonts, 9.5, if active { SELECTED } else { INK }, name, fx, 757.0, 0.5);
         }
     }
 
